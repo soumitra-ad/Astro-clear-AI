@@ -13,6 +13,7 @@ import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import type { PreviewObjectUrls } from "@/hooks/useAstroClearSession";
 import type {
+  CalibrateMetrics,
   CompareResponse,
   PreservationMetrics,
   SessionImageRecord,
@@ -40,6 +41,17 @@ function isPreservationMetrics(
   );
 }
 
+function isCalibrateMetrics(
+  metrics: CompareResponse["metrics"] | undefined,
+): metrics is CalibrateMetrics {
+  return Boolean(
+    metrics &&
+      typeof metrics === "object" &&
+      "pedestal_source" in metrics &&
+      "hot_pixel_count" in metrics,
+  );
+}
+
 export function FitsComparisonViewer({
   selectedImage,
   activeJob,
@@ -56,6 +68,8 @@ export function FitsComparisonViewer({
   const metrics = isPreservationMetrics(compare?.metrics)
     ? compare.metrics
     : null;
+  const calMetrics =
+    !metrics && isCalibrateMetrics(compare?.metrics) ? compare.metrics : null;
 
   return (
     <section
@@ -323,13 +337,15 @@ export function FitsComparisonViewer({
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Est. Stars</dt>
                     <dd className="font-mono text-sky-300">
-                      {selectedImage.quick_metrics.star_count_est}
+                      {selectedImage.quick_metrics.star_count_est ?? "—"}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Raw HF Noise</dt>
                     <dd className="font-mono text-slate-200">
-                      {selectedImage.quick_metrics.bg_noise_hf.toFixed(6)}
+                      {selectedImage.quick_metrics.bg_noise_hf !== null
+                        ? selectedImage.quick_metrics.bg_noise_hf.toFixed(6)
+                        : "—"}
                     </dd>
                   </div>
                 </>
@@ -398,6 +414,35 @@ export function FitsComparisonViewer({
                 </dd>
               </div>
             </dl>
+          ) : calMetrics ? (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Stars (Before → After)</dt>
+                <dd className="font-mono text-slate-200">
+                  {calMetrics.before_stars ?? "—"} → {calMetrics.after_stars ?? "—"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Pedestal Subtracted</dt>
+                <dd className="font-mono text-emerald-300">
+                  {calMetrics.pedestal_subtracted !== null
+                    ? calMetrics.pedestal_subtracted.toFixed(6)
+                    : "—"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Pedestal Source</dt>
+                <dd className="truncate font-mono text-slate-200">
+                  {calMetrics.pedestal_source ?? "—"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Hot Pixels Repaired</dt>
+                <dd className="font-mono text-sky-300">
+                  {calMetrics.hot_pixel_count ?? 0}
+                </dd>
+              </div>
+            </dl>
           ) : (
             <p className="text-xs text-slate-500">
               Quantitative star flux, FWHM, background MAD, and reconstruction percentages populate
@@ -411,6 +456,19 @@ export function FitsComparisonViewer({
         <div className="flex items-start gap-2 rounded-md border border-amber-400/25 bg-amber-400/8 px-3 py-2 text-xs text-amber-200">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" aria-hidden="true" />
           <p>{compare.reconstruction_notice}</p>
+        </div>
+      ) : null}
+
+      {compare?.scientific_limitations && compare.scientific_limitations.length > 0 ? (
+        <div className="space-y-1 rounded-md border border-slate-700/80 bg-[#090d16] px-3 py-2.5 text-xs text-slate-300">
+          <p className="font-mono text-[11px] text-slate-400 uppercase">
+            Audit &amp; Scientific Limitations
+          </p>
+          <ul className="list-disc space-y-1 pl-4 text-xs text-slate-300">
+            {compare.scientific_limitations.map((limitation) => (
+              <li key={limitation}>{limitation}</li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </section>

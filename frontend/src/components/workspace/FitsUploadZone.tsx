@@ -1,7 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, FileUp, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileUp,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -27,7 +34,14 @@ interface FitsUploadZoneProps {
   uploadError: string | null;
   onDismissError: () => void;
   onUploadFile: (file: File, role: FrameRole) => Promise<void>;
-  latestUploaded?: SessionImageRecord | null;
+  sessionSlots: {
+    light: SessionImageRecord | null;
+    bias: SessionImageRecord | null;
+    dark: SessionImageRecord | null;
+    flat: SessionImageRecord | null;
+  };
+  onRevalidateUpload: (uploadId: string) => Promise<void>;
+  onRemoveUpload: (uploadId: string) => void;
 }
 
 export function FitsUploadZone({
@@ -37,16 +51,32 @@ export function FitsUploadZone({
   uploadError,
   onDismissError,
   onUploadFile,
-  latestUploaded,
+  sessionSlots,
+  onRevalidateUpload,
+  onRemoveUpload,
 }: FitsUploadZoneProps) {
   const [selectedRole, setSelectedRole] = useState<FrameRole>("light");
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const replaceRoleRef = useRef<FrameRole | null>(null);
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    void onUploadFile(files[0], selectedRole);
+    const roleToUpload = replaceRoleRef.current ?? selectedRole;
+    replaceRoleRef.current = null;
+    void onUploadFile(files[0], roleToUpload);
   };
+
+  const triggerReplace = (role: FrameRole) => {
+    setSelectedRole(role);
+    replaceRoleRef.current = role;
+    inputRef.current?.click();
+  };
+
+  const assignedEntries = ROLES.map((r) => ({
+    roleMeta: r,
+    record: sessionSlots[r.value],
+  })).filter((entry) => entry.record !== null);
 
   return (
     <section
@@ -124,7 +154,10 @@ export function FitsUploadZone({
           FITS frame here, or{" "}
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
+            onClick={() => {
+              replaceRoleRef.current = selectedRole;
+              inputRef.current?.click();
+            }}
             className="text-sky-300 underline underline-offset-4 hover:text-sky-200"
           >
             browse local file
@@ -176,28 +209,102 @@ export function FitsUploadZone({
         </div>
       ) : null}
 
-      {latestUploaded ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-400/25 bg-emerald-400/5 px-3 py-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-200">
-            <CheckCircle2 className="size-4 text-emerald-400" aria-hidden="true" />
-            <span className="font-mono">{latestUploaded.display_filename}</span>
-            <span className="text-slate-400">
-              ({formatBytes(latestUploaded.size_bytes)})
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="outline" className="border-sky-400/30 text-sky-300">
-              {latestUploaded.role.toUpperCase()}
-            </Badge>
-            <Badge variant="outline" className="border-slate-700 font-mono text-slate-300">
-              {latestUploaded.header_summary.width}×{latestUploaded.header_summary.height}
-            </Badge>
-            {latestUploaded.header_summary.bayerpat ? (
-              <Badge variant="outline" className="border-violet-400/30 font-mono text-violet-300">
-                Bayer {latestUploaded.header_summary.bayerpat}
-              </Badge>
-            ) : null}
-          </div>
+      {assignedEntries.length > 0 ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {assignedEntries.map(({ roleMeta, record }) => {
+            if (!record) return null;
+            const isExpired = record.validation_state === "expired";
+            return (
+              <div
+                key={`${roleMeta.value}-${record.upload_id}`}
+                className={cn(
+                  "flex flex-col justify-between gap-2 rounded-md border px-3 py-2 text-xs",
+                  isExpired
+                    ? "border-amber-400/35 bg-amber-400/5"
+                    : "border-emerald-400/25 bg-emerald-400/5",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2 text-slate-200">
+                    <CheckCircle2
+                      className={cn(
+                        "size-4 shrink-0",
+                        isExpired ? "text-amber-300" : "text-emerald-400",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate font-mono">
+                      {record.display_filename}
+                    </span>
+                    <span className="shrink-0 text-slate-400">
+                      ({formatBytes(record.size_bytes)})
+                    </span>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 border-sky-400/30 text-sky-300"
+                  >
+                    {roleMeta.label.toUpperCase()}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
+                    <span>
+                      {record.header_summary.width}×{record.header_summary.height}
+                    </span>
+                    {record.header_summary.bayerpat ? (
+                      <span className="text-violet-300">
+                        · {record.header_summary.bayerpat}
+                      </span>
+                    ) : null}
+                    {record.header_summary.exptime_s !== null ? (
+                      <span>· {record.header_summary.exptime_s}s</span>
+                    ) : null}
+                    {record.header_summary.ccd_temp_c !== null ? (
+                      <span>· {record.header_summary.ccd_temp_c}°C</span>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void onRevalidateUpload(record.upload_id)}
+                      disabled={backendOffline}
+                      aria-label={`Re-validate ${roleMeta.label} file`}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "size-3",
+                          record.validation_state === "revalidating" &&
+                            "animate-spin",
+                        )}
+                        aria-hidden="true"
+                      />
+                      Validate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerReplace(roleMeta.value)}
+                      className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-sky-300 hover:bg-slate-800"
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveUpload(record.upload_id)}
+                      aria-label={`Remove ${roleMeta.label} file`}
+                      className="inline-flex items-center gap-0.5 rounded border border-red-400/30 bg-red-500/10 px-1.5 py-0.5 text-[11px] text-red-200 hover:bg-red-500/20"
+                    >
+                      <Trash2 className="size-3" aria-hidden="true" />
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </section>

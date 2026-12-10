@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Cpu, Lock, Play, Sliders } from "lucide-react";
+import { AlertCircle, AlertTriangle, Cpu, Lock, Play, Sliders } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -19,6 +19,7 @@ interface ProcessingControlsPanelProps {
   capabilities: CapabilitiesResponse | null;
   images: SessionImageRecord[];
   selectedLightId: string | null;
+  compatibilityWarnings: string[];
   backendOffline: boolean;
   jobSubmitError: string | null;
   isSubmittingDisabled: boolean;
@@ -32,6 +33,7 @@ export function ProcessingControlsPanel({
   capabilities,
   images,
   selectedLightId,
+  compatibilityWarnings,
   backendOffline,
   jobSubmitError,
   isSubmittingDisabled,
@@ -180,9 +182,9 @@ export function ProcessingControlsPanel({
                 className="w-full rounded border border-border bg-[#0c111c] px-2.5 py-1.5 text-xs text-slate-200"
               >
                 <option value="auto">Auto (Compatibility Check)</option>
-                <option value="bias_inclusive">Bias-Inclusive Dark</option>
-                <option value="bias_subtracted">Bias-Subtracted Dark</option>
-                <option value="off">Dark Off (Bias / Pedestal Only)</option>
+                <option value="pedestal">Pedestal Only (Bias / Safe Fallback)</option>
+                <option value="pixelwise">Pixelwise Thermal Master Dark</option>
+                <option value="off">Dark Off (No Dark Subtraction)</option>
               </select>
             </div>
 
@@ -427,6 +429,23 @@ export function ProcessingControlsPanel({
           })}
         </div>
       </div>
+
+      {compatibilityWarnings.length > 0 ? (
+        <div
+          role="status"
+          className="space-y-1.5 rounded-md border border-amber-400/30 bg-amber-400/8 p-2.5 text-xs text-amber-200"
+        >
+          <p className="flex items-center gap-1.5 font-semibold text-amber-300">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+            Calibration Compatibility Warnings
+          </p>
+          <ul className="list-disc space-y-1 pl-4 text-[11px] text-amber-100/90">
+            {compatibilityWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {jobSubmitError ? (
         <div
