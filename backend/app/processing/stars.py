@@ -95,7 +95,15 @@ def detect_stars(
             if area < min_area or area > max_area:
                 continue
 
-            sub_vals = np.maximum(plane[slc] - bg_med, 0.0) * sub_lbl
+            # Local sky annulus around bounding box so smooth sky gradients do not bias star flux
+            py0 = max(0, slc[0].start - 4)
+            py1 = min(plane.shape[0], slc[0].stop + 4)
+            px0 = max(0, slc[1].start - 4)
+            px1 = min(plane.shape[1], slc[1].stop + 4)
+            ann_vals = plane[py0:py1, px0:px1][labeled[py0:py1, px0:px1] == 0]
+            local_sky = float(np.median(ann_vals)) if ann_vals.size >= 8 else bg_med
+
+            sub_vals = np.maximum(plane[slc] - local_sky, 0.0) * sub_lbl
             flux = float(np.sum(sub_vals))
             if flux <= 0.0:
                 continue
