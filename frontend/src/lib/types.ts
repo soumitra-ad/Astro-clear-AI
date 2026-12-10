@@ -1,6 +1,6 @@
 export type FrameRole = "light" | "bias" | "dark" | "flat";
 
-export type DarkMode = "auto" | "bias_inclusive" | "bias_subtracted" | "off";
+export type DarkMode = "auto" | "pedestal" | "pixelwise" | "off";
 
 export type BackgroundMethod = "poly2" | "poly3" | "rbf";
 
@@ -87,8 +87,8 @@ export interface QuickMetrics {
   pixel_min: number;
   pixel_max: number;
   pixel_median: number;
-  bg_noise_hf: number;
-  star_count_est: number;
+  bg_noise_hf: number | null;
+  star_count_est: number | null;
 }
 
 export interface MetadataResponse {
@@ -176,6 +176,14 @@ export interface PreservationMetrics {
   negative_pixel_count_after: number;
 }
 
+export interface CalibrateMetrics {
+  before_stars: number | null;
+  after_stars: number | null;
+  pedestal_subtracted: number | null;
+  pedestal_source: string | null;
+  hot_pixel_count: number | null;
+}
+
 export interface TrailRegion {
   index?: number;
   angle_deg?: number;
@@ -195,15 +203,15 @@ export interface CompareResponse {
     applied: boolean;
     [key: string]: unknown;
   };
-  metrics: PreservationMetrics | Record<string, unknown>;
-  reconstructed_regions: TrailRegion[];
-  reconstruction_notice: string;
+  metrics: PreservationMetrics | CalibrateMetrics | Record<string, unknown>;
+  reconstructed_regions?: TrailRegion[];
+  reconstruction_notice?: string;
   scientific_limitations: string[];
   audit_report: Record<string, unknown>;
   previews: {
     before: string;
     after: string;
-    trail_overlay: string | null;
+    trail_overlay?: string | null;
   };
 }
 
@@ -214,12 +222,12 @@ export interface JobDeleteResponse {
 
 export interface SessionImageRecord {
   upload_id: string;
-  owner_token: string;
   display_filename: string;
   role: FrameRole;
   size_bytes: number;
   header_summary: HeaderSummary;
   quick_metrics?: QuickMetrics;
+  validation_state: "valid" | "revalidating" | "expired";
   uploaded_at: number;
 }
 

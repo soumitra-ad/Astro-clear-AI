@@ -83,6 +83,8 @@ class JobRecord:
     compare_payload: dict[str, Any] | None = None
     error: str | None = None
     cancelled_event: threading.Event = field(default_factory=threading.Event)
+    worker_started: bool = False
+    worker_done: threading.Event = field(default_factory=threading.Event)
     async_task: asyncio.Task[Any] | None = None
 
 
@@ -314,6 +316,21 @@ class JobManager:
         flat_path: Path | None,
         params: dict[str, Any],
     ) -> None:
+        job.worker_started = True
+        try:
+            self._execute_job_sync_impl(job, light_path, bias_path, dark_path, flat_path, params)
+        finally:
+            job.worker_done.set()
+
+    def _execute_job_sync_impl(
+        self,
+        job: JobRecord,
+        light_path: Path,
+        bias_path: Path | None,
+        dark_path: Path | None,
+        flat_path: Path | None,
+        params: dict[str, Any],
+    ) -> None:
         def _check_cancel() -> None:
             if job.cancelled_event.is_set():
                 raise RuntimeError("Job cancelled by user.")
@@ -525,6 +542,7 @@ class JobManager:
                 else None,
             },
         }
+        # Clean shutdown happens in _execute_job_sync finally block
 
     def get_job(self, job_id: str, token: str | None) -> JobRecord:
         self.cleanup_expired()
@@ -558,6 +576,8 @@ class JobManager:
                 await asyncio.wait_for(asyncio.shield(job.async_task), timeout=5.0)
             except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                 pass
+        if job.worker_started and not job.worker_done.is_set():
+            await asyncio.to_thread(job.worker_done.wait, 5.0)
         if job.status in ("queued", "running"):
             job.status = "cancelled"
             job.stage = "cancelled"

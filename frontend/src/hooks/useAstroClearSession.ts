@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AstroClearApiError,
   checkBackendHealth,
@@ -15,6 +15,7 @@ import {
   startCalibrationJob,
   startProcessJob,
   uploadFitsFile,
+  validateUploadById,
 } from "@/lib/api";
 import type {
   BackgroundMethod,
@@ -63,13 +64,107 @@ const DEFAULT_CONFIG: ProcessingConfigState = {
   enableTrailDetection: true,
   enableTrailRemoval: true,
   trailSnrThresh: 3.8,
-  denoiseMode: "off", // Optional AI/denoising must never auto-select
+  denoiseMode: "off", // Optional AI denoising defaults strictly to OFF
 };
+
+const POLL_INTERVAL_MS = 1500;
+const MAX_CONSECUTIVE_POLL_ERRORS = 6;
 
 function revokeUrls(urls: PreviewObjectUrls) {
   if (urls.before) URL.revokeObjectURL(urls.before);
   if (urls.after) URL.revokeObjectURL(urls.after);
   if (urls.trailOverlay) URL.revokeObjectURL(urls.trailOverlay);
+}
+
+function isTokenOrExpiryStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 404;
+}
+
+export function computeCompatibilityWarnings(
+  light: SessionImageRecord | null,
+  bias: SessionImageRecord | null,
+  dark: SessionImageRecord | null,
+  flat: SessionImageRecord | null,
+  config: ProcessingConfigState,
+): string[] {
+  if (!light || !config.enableCalibration) return [];
+  const warnings: string[] = [];
+  const lh = light.header_summary;
+
+  const checkCommon = (label: string, master: SessionImageRecord) => {
+    const mh = master.header_summary;
+    if (mh.width !== lh.width || mh.height !== lh.height) {
+      warnings.push(
+        `${label} dimensions (${mh.width}×${mh.height}) do not match Light (${lh.width}×${lh.height}); calibration will reject it cleanly.`,
+      );
+    }
+    if (
+      lh.bayerpat &&
+      mh.bayerpat &&
+      lh.bayerpat.toUpperCase() !== mh.bayerpat.toUpperCase()
+    ) {
+      warnings.push(
+        `${label} Bayer pattern (${mh.bayerpat}) differs from Light (${lh.bayerpat}).`,
+      );
+    }
+    if (lh.gain !== null && mh.gain !== null && lh.gain !== mh.gain) {
+      warnings.push(
+        `${label} GAIN (${mh.gain}) differs from Light GAIN (${lh.gain}).`,
+      );
+    }
+    if (lh.offset !== null && mh.offset !== null && lh.offset !== mh.offset) {
+      warnings.push(
+        `${label} OFFSET (${mh.offset}) differs from Light OFFSET (${lh.offset}).`,
+      );
+    }
+  };
+
+  if (bias) {
+    checkCommon("Master Bias", bias);
+    if (
+      lh.ccd_temp_c !== null &&
+      bias.header_summary.ccd_temp_c !== null &&
+      Math.abs(lh.ccd_temp_c - bias.header_summary.ccd_temp_c) > 2.5
+    ) {
+      warnings.push(
+        `Master Bias sensor temp (${bias.header_summary.ccd_temp_c}°C) differs from Light (${lh.ccd_temp_c}°C). Pedestal check will apply safely.`,
+      );
+    }
+  }
+
+  if (dark) {
+    checkCommon("Master Dark", dark);
+    if (
+      lh.ccd_temp_c !== null &&
+      dark.header_summary.ccd_temp_c !== null &&
+      Math.abs(lh.ccd_temp_c - dark.header_summary.ccd_temp_c) > 2.0
+    ) {
+      warnings.push(
+        `Master Dark temp (${dark.header_summary.ccd_temp_c}°C) differs from Light (${lh.ccd_temp_c}°C) by > 2°C. Pixelwise dark current subtraction may be rejected unless compatible.`,
+      );
+    }
+    if (
+      lh.exptime_s !== null &&
+      dark.header_summary.exptime_s !== null &&
+      Math.abs(lh.exptime_s - dark.header_summary.exptime_s) > 0.5
+    ) {
+      warnings.push(
+        `Master Dark exposure (${dark.header_summary.exptime_s}s) differs from Light (${lh.exptime_s}s).`,
+      );
+    }
+  }
+
+  if (flat) {
+    checkCommon("Master Flat", flat);
+  }
+
+  if (!bias && !dark && !flat && !config.useDefaultMasters) {
+    warnings.push(
+      "No master Bias, Dark, or Flat assigned and server default masters are disabled — output will be UNCALIBRATED.",
+    );
+  }
+
+  return warnings;
 }
 
 export function useAstroClearSession() {
@@ -85,6 +180,7 @@ export function useAstroClearSession() {
     null,
   );
 
+  // Kept strictly in memory (never exposed in DOM, URLs, logs, or localStorage)
   const [ownerToken, setOwnerToken] = useState<string | null>(null);
   const [images, setImages] = useState<SessionImageRecord[]>([]);
   const [selectedLightId, setSelectedLightId] = useState<string | null>(null);
@@ -97,6 +193,7 @@ export function useAstroClearSession() {
   const [jobs, setJobs] = useState<WorkspaceJobRecord[]>([]);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [jobSubmitError, setJobSubmitError] = useState<string | null>(null);
+  const [isSubmittingJob, setIsSubmittingJob] = useState(false);
 
   const [previewUrls, setPreviewUrls] = useState<PreviewObjectUrls>({
     before: null,
@@ -106,6 +203,8 @@ export function useAstroClearSession() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const previewUrlsRef = useRef<PreviewObjectUrls>(previewUrls);
+  const submitLockRef = useRef(false);
+  const consecutivePollErrorsRef = useRef(0);
 
   useEffect(() => {
     previewUrlsRef.current = previewUrls;
@@ -196,27 +295,27 @@ export function useAstroClearSession() {
         setOwnerToken(nextOwnerToken);
 
         let quickMetrics = undefined;
-        if (role === "light") {
-          try {
-            const meta = await fetchUploadMetadata(
-              res.upload_id,
-              nextOwnerToken,
-              apiBaseUrl,
-            );
-            quickMetrics = meta.quick_metrics;
-          } catch {
-            // Quick metrics stay optional if metadata summary succeeded
-          }
+        let refreshedHeader = res.header_summary;
+        try {
+          const meta = await fetchUploadMetadata(
+            res.upload_id,
+            nextOwnerToken,
+            apiBaseUrl,
+          );
+          quickMetrics = meta.quick_metrics;
+          refreshedHeader = meta.header_summary;
+        } catch {
+          // Keep upload summary even if optional quick telemetry call fails
         }
 
         const record: SessionImageRecord = {
           upload_id: res.upload_id,
-          owner_token: nextOwnerToken,
           display_filename: res.display_filename,
           role: res.role,
           size_bytes: res.size_bytes,
-          header_summary: res.header_summary,
+          header_summary: refreshedHeader,
           quick_metrics: quickMetrics,
+          validation_state: refreshedHeader.valid ? "valid" : "expired",
           uploaded_at: Date.now(),
         };
 
@@ -232,17 +331,92 @@ export function useAstroClearSession() {
           setConfig((prev) => ({ ...prev, flatUploadId: res.upload_id }));
         }
       } catch (err) {
-        const message =
-          err instanceof AstroClearApiError
-            ? err.message
-            : "Upload failed due to an unexpected error.";
-        setUploadError(message);
+        if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+          setUploadError(
+            "Session ownership token could not be verified or expired on backend. Cleared session token — retry upload to start a fresh session.",
+          );
+          setOwnerToken(null);
+        } else {
+          const message =
+            err instanceof AstroClearApiError
+              ? err.message
+              : "Upload failed due to an unexpected error.";
+          setUploadError(message);
+        }
       } finally {
         setUploadingRole(null);
         setUploadProgress(null);
       }
     },
     [apiBaseUrl, ownerToken],
+  );
+
+  const revalidateUpload = useCallback(
+    async (uploadId: string) => {
+      if (!ownerToken) return;
+      setUploadError(null);
+      setImages((prev) =>
+        prev.map((item) =>
+          item.upload_id === uploadId
+            ? { ...item, validation_state: "revalidating" }
+            : item,
+        ),
+      );
+      try {
+        const res = await validateUploadById(uploadId, ownerToken, apiBaseUrl);
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? {
+                  ...item,
+                  header_summary: res.summary,
+                  validation_state: res.valid ? "valid" : "expired",
+                }
+              : item,
+          ),
+        );
+      } catch (err) {
+        if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+          setImages((prev) =>
+            prev.map((item) =>
+              item.upload_id === uploadId
+                ? { ...item, validation_state: "expired" }
+                : item,
+            ),
+          );
+          setUploadError(
+            "This uploaded frame expired (TTL exceeded) or belongs to a different session. Please upload it again.",
+          );
+        } else {
+          setUploadError(
+            err instanceof AstroClearApiError
+              ? err.message
+              : "Re-validation failed.",
+          );
+        }
+      }
+    },
+    [apiBaseUrl, ownerToken],
+  );
+
+  const removeUpload = useCallback(
+    (uploadId: string) => {
+      setImages((prev) => {
+        const remaining = prev.filter((item) => item.upload_id !== uploadId);
+        if (selectedLightId === uploadId) {
+          const nextLight = remaining.find((i) => i.role === "light");
+          setSelectedLightId(nextLight ? nextLight.upload_id : null);
+        }
+        return remaining;
+      });
+      setConfig((prev) => ({
+        ...prev,
+        biasUploadId: prev.biasUploadId === uploadId ? null : prev.biasUploadId,
+        darkUploadId: prev.darkUploadId === uploadId ? null : prev.darkUploadId,
+        flatUploadId: prev.flatUploadId === uploadId ? null : prev.flatUploadId,
+      }));
+    },
+    [selectedLightId],
   );
 
   const loadJobPreviews = useCallback(
@@ -300,6 +474,7 @@ export function useAstroClearSession() {
       !activeJob ||
       (activeJob.status !== "queued" && activeJob.status !== "running")
     ) {
+      consecutivePollErrorsRef.current = 0;
       return;
     }
 
@@ -312,6 +487,7 @@ export function useAstroClearSession() {
           apiBaseUrl,
         );
         if (cancelled) return;
+        consecutivePollErrorsRef.current = 0;
 
         let compareData = activeJob.compare;
         if (statusRes.status === "completed" && !compareData) {
@@ -347,21 +523,43 @@ export function useAstroClearSession() {
         }
       } catch (err) {
         if (cancelled) return;
-        const msg =
-          err instanceof AstroClearApiError
-            ? err.message
-            : "Failed to poll job status.";
-        setJobs((prev) =>
-          prev.map((item) =>
-            item.job_id === activeJob.job_id ? { ...item, error: msg } : item,
-          ),
-        );
+        if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+          setJobs((prev) =>
+            prev.map((item) =>
+              item.job_id === activeJob.job_id
+                ? {
+                    ...item,
+                    status: "failed",
+                    stage: "expired_or_unauthorized",
+                    error:
+                      "Job record expired on the server (TTL reached) or access token was rejected.",
+                  }
+                : item,
+            ),
+          );
+          return;
+        }
+
+        consecutivePollErrorsRef.current += 1;
+        if (consecutivePollErrorsRef.current >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          const msg =
+            err instanceof AstroClearApiError
+              ? err.message
+              : "Lost contact with backend while polling job status.";
+          setJobs((prev) =>
+            prev.map((item) =>
+              item.job_id === activeJob.job_id
+                ? { ...item, status: "failed", stage: "connection_lost", error: msg }
+                : item,
+            ),
+          );
+        }
       }
     };
 
     const timer = window.setInterval(() => {
       void poll();
-    }, 900);
+    }, POLL_INTERVAL_MS);
 
     return () => {
       cancelled = true;
@@ -371,19 +569,23 @@ export function useAstroClearSession() {
 
   const submitJob = useCallback(
     async (kind: "process" | "calibrate") => {
+      if (submitLockRef.current) return;
+      submitLockRef.current = true;
+      setIsSubmittingJob(true);
       setJobSubmitError(null);
-      if (!selectedLightId || !ownerToken) {
-        setJobSubmitError(
-          "Upload and select a Light frame first before starting processing.",
-        );
-        return;
-      }
-
-      const selectedImage = images.find(
-        (img) => img.upload_id === selectedLightId,
-      );
 
       try {
+        if (!selectedLightId || !ownerToken) {
+          setJobSubmitError(
+            "Upload and select a Light frame first before starting processing.",
+          );
+          return;
+        }
+
+        const selectedImage = images.find(
+          (img) => img.upload_id === selectedLightId,
+        );
+
         const created =
           kind === "calibrate"
             ? await startCalibrationJob(
@@ -445,11 +647,29 @@ export function useAstroClearSession() {
         setJobs((prev) => [newRecord, ...prev]);
         setActiveJobId(created.job_id);
       } catch (err) {
-        const msg =
-          err instanceof AstroClearApiError
-            ? err.message
-            : "Could not submit job to backend.";
-        setJobSubmitError(msg);
+        if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+          setJobSubmitError(
+            "Selected upload expired on the backend or belongs to another session. Re-upload the frame and try again.",
+          );
+          if (selectedLightId) {
+            setImages((prev) =>
+              prev.map((item) =>
+                item.upload_id === selectedLightId
+                  ? { ...item, validation_state: "expired" }
+                  : item,
+              ),
+            );
+          }
+        } else {
+          const msg =
+            err instanceof AstroClearApiError
+              ? err.message
+              : "Could not submit job to backend.";
+          setJobSubmitError(msg);
+        }
+      } finally {
+        submitLockRef.current = false;
+        setIsSubmittingJob(false);
       }
     },
     [apiBaseUrl, config, images, ownerToken, selectedLightId],
@@ -512,6 +732,18 @@ export function useAstroClearSession() {
     [apiBaseUrl],
   );
 
+  const selectedLight =
+    images.find((i) => i.upload_id === selectedLightId) ??
+    images.find((i) => i.role === "light") ??
+    null;
+
+  const compatibilityWarnings = useMemo(() => {
+    const bias = images.find((i) => i.upload_id === config.biasUploadId) ?? null;
+    const dark = images.find((i) => i.upload_id === config.darkUploadId) ?? null;
+    const flat = images.find((i) => i.upload_id === config.flatUploadId) ?? null;
+    return computeCompatibilityWarnings(selectedLight, bias, dark, flat, config);
+  }, [images, selectedLight, config]);
+
   return {
     apiBaseUrl,
     setApiBaseUrl,
@@ -520,21 +752,25 @@ export function useAstroClearSession() {
     backendMessage,
     capabilities,
     refreshConnection,
-    ownerToken,
     images,
     selectedLightId,
     setSelectedLightId,
+    selectedLight,
     uploadProgress,
     uploadingRole,
     uploadError,
     setUploadError,
     handleUploadFile,
+    revalidateUpload,
+    removeUpload,
     config,
     setConfig,
+    compatibilityWarnings,
     jobs,
     activeJob,
     selectJob,
     submitJob,
+    isSubmittingJob,
     cancelActiveJob,
     downloadArtifact,
     jobSubmitError,

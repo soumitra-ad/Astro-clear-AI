@@ -33,14 +33,21 @@ export default function WorkspacePage() {
   const session = useAstroClearSession();
   const [urlDraft, setUrlDraft] = useState(session.apiBaseUrl);
 
-  const selectedLight =
-    session.images.find((i) => i.upload_id === session.selectedLightId) ??
-    session.images.find((i) => i.role === "light") ??
+  const selectedLight = session.selectedLight;
+  const activeBias =
+    session.images.find((i) => i.upload_id === session.config.biasUploadId) ??
+    null;
+  const activeDark =
+    session.images.find((i) => i.upload_id === session.config.darkUploadId) ??
+    null;
+  const activeFlat =
+    session.images.find((i) => i.upload_id === session.config.flatUploadId) ??
     null;
 
   const isBackendOffline = session.backendState === "offline";
 
   const isRunningJob =
+    session.isSubmittingJob ||
     session.activeJob?.status === "queued" ||
     session.activeJob?.status === "running";
 
@@ -202,7 +209,14 @@ export default function WorkspacePage() {
                 uploadError={session.uploadError}
                 onDismissError={() => session.setUploadError(null)}
                 onUploadFile={session.handleUploadFile}
-                latestUploaded={session.images[0] ?? null}
+                sessionSlots={{
+                  light: selectedLight,
+                  bias: activeBias,
+                  dark: activeDark,
+                  flat: activeFlat,
+                }}
+                onRevalidateUpload={session.revalidateUpload}
+                onRemoveUpload={session.removeUpload}
               />
 
               <div className="grid items-start gap-5 xl:grid-cols-12">
@@ -228,6 +242,7 @@ export default function WorkspacePage() {
                     capabilities={session.capabilities}
                     images={session.images}
                     selectedLightId={selectedLight?.upload_id ?? null}
+                    compatibilityWarnings={session.compatibilityWarnings}
                     backendOffline={isBackendOffline}
                     jobSubmitError={session.jobSubmitError}
                     isSubmittingDisabled={Boolean(isRunningJob)}
@@ -286,25 +301,56 @@ export default function WorkspacePage() {
                             {img.role.toUpperCase()}
                           </Badge>
                         </div>
-                        <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1 text-xs text-emerald-300">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={
+                              img.validation_state === "expired"
+                                ? "inline-flex items-center gap-1 text-xs text-amber-300"
+                                : "inline-flex items-center gap-1 text-xs text-emerald-300"
+                            }
+                          >
                             <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                            Valid FITS
+                            {img.validation_state === "expired"
+                              ? "Expired / Re-upload"
+                              : img.validation_state === "revalidating"
+                                ? "Validating…"
+                                : "Valid FITS"}
                           </span>
-                          {img.role === "light" ? (
+                          <div className="flex items-center gap-2">
                             <Button
                               type="button"
                               size="sm"
-                              variant={isSelected ? "default" : "outline"}
-                              onClick={() => {
-                                session.setSelectedLightId(img.upload_id);
-                                setSection("new-processing");
-                              }}
+                              variant="outline"
+                              disabled={isBackendOffline}
+                              onClick={() => void session.revalidateUpload(img.upload_id)}
                               className="h-7 text-xs"
                             >
-                              {isSelected ? "Selected Light" : "Use in Studio"}
+                              Validate
                             </Button>
-                          ) : null}
+                            {img.role === "light" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={isSelected ? "default" : "outline"}
+                                onClick={() => {
+                                  session.setSelectedLightId(img.upload_id);
+                                  setSection("new-processing");
+                                }}
+                                className="h-7 text-xs"
+                              >
+                                {isSelected ? "Selected Light" : "Use in Studio"}
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => session.removeUpload(img.upload_id)}
+                              className="h-7 border-red-400/35 text-xs text-red-200 hover:bg-red-500/20"
+                            >
+                              Remove
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     );
