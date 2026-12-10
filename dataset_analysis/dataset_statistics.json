@@ -1,0 +1,476 @@
+{
+  "verified_at_utc": "2026-12-10T18:51:51.653522+00:00",
+  "dataset_root": "/Users/soumitraadak/Desktop/Cosmothon_2026_Dataset",
+  "scan_elapsed_seconds": 180.86,
+  "totals": {
+    "total_files": 1167,
+    "total_bytes": 24475822628,
+    "total_gb_decimal": 24.476,
+    "total_gib_binary": 22.795,
+    "fits_image_files": 1124,
+    "non_image_sidecar_files": 43,
+    "corrupted_image_files": 0,
+    "unique_celestial_targets": 22,
+    "calibration_master_files": 3,
+    "exact_byte_duplicate_groups": 0,
+    "pixel_identical_duplicate_groups": 40,
+    "raw_light_frames": 1000,
+    "trail_screened_raw_frames": 13
+  },
+  "extensions": {
+    ".fit": {
+      "count": 124,
+      "bytes": 6370819200
+    },
+    ".fits": {
+      "count": 1000,
+      "bytes": 18103680000
+    },
+    ".lst": {
+      "count": 40,
+      "bytes": 1290343
+    },
+    ".seq": {
+      "count": 2,
+      "bytes": 28249
+    },
+    ".txt": {
+      "count": 1,
+      "bytes": 4836
+    }
+  },
+  "roles": {
+    "MASTER_BIAS": 1,
+    "MASTER_DARK": 1,
+    "MASTER_FLAT": 1,
+    "RAW_LIGHT": 1000,
+    "NON_IMAGE_SIDECAR": 43,
+    "CONVERTED_LIGHT": 40,
+    "DRIZZLE_AUX": 40,
+    "REGISTERED_LIGHT": 40,
+    "STACKED_LIGHT": 1
+  },
+  "folders": {
+    "Calibration_frames": {
+      "files": 3,
+      "bytes": 108596160,
+      "raw_count": 0,
+      "roles": {
+        "MASTER_BIAS": 1,
+        "MASTER_DARK": 1,
+        "MASTER_FLAT": 1
+      },
+      "canonical_target": "Calibration_frames"
+    },
+    "Cocoon": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_IC5146_COCOON"
+    },
+    "Cresent_Nebula": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC6888_CRESCENT"
+    },
+    "Dumbbell": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M27_DUMBBELL"
+    },
+    "Eagle_Nebula": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M16_EAGLE"
+    },
+    "Helix": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC7293_HELIX"
+    },
+    "Iris": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC7023_IRIS"
+    },
+    "Lagoon": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M8_LAGOON"
+    },
+    "M101": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M101_PINWHEEL"
+    },
+    "M12": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M12_CLUSTER"
+    },
+    "M13": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M13_CLUSTER"
+    },
+    "M27_Dumbbell": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M27_DUMBBELL"
+    },
+    "M28": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M28_CLUSTER"
+    },
+    "M31": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M31_ANDROMEDA"
+    },
+    "M33": {
+      "files": 204,
+      "bytes": 6987693668,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40,
+        "NON_IMAGE_SIDECAR": 43,
+        "CONVERTED_LIGHT": 40,
+        "DRIZZLE_AUX": 40,
+        "REGISTERED_LIGHT": 40,
+        "STACKED_LIGHT": 1
+      },
+      "canonical_target": "TARGET_M33_TRIANGULUM"
+    },
+    "M5": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M5_CLUSTER"
+    },
+    "M51": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M51_WHIRLPOOL"
+    },
+    "M63_Sunflower": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M63_SUNFLOWER"
+    },
+    "M71": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M71_CLUSTER"
+    },
+    "M82": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M82_CIGAR"
+    },
+    "NGC6823": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC6823_CLUSTER"
+    },
+    "Pacman": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC281_PACMAN"
+    },
+    "Traingulum": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_M33_TRIANGULUM"
+    },
+    "Trifid": {
+      "files": 80,
+      "bytes": 1448294400,
+      "raw_count": 80,
+      "roles": {
+        "RAW_LIGHT": 80
+      },
+      "canonical_target": "TARGET_M20_TRIFID"
+    },
+    "Wizard_Nebula": {
+      "files": 40,
+      "bytes": 724147200,
+      "raw_count": 40,
+      "roles": {
+        "RAW_LIGHT": 40
+      },
+      "canonical_target": "TARGET_NGC7380_WIZARD"
+    }
+  },
+  "acquisition": {
+    "dimensions": "3008x3008",
+    "cameras": [
+      "ZWO ASI533MC Pro"
+    ],
+    "bayer_patterns": [
+      "RGGB"
+    ],
+    "gains": [
+      "200"
+    ],
+    "offsets": [
+      "70"
+    ],
+    "telescopes": [
+      "GSO 6 F-5",
+      "GSO 6'' F-5",
+      "Skywatcher Newt 8 F5"
+    ],
+    "raw_exptime_s": [
+      60.0
+    ],
+    "stale_object_header_examples": [
+      {
+        "folder": "Cresent_Nebula",
+        "header_OBJECT": "Cat's paw",
+        "canonical_target": "TARGET_NGC6888_CRESCENT"
+      },
+      {
+        "folder": "Lagoon",
+        "header_OBJECT": "",
+        "canonical_target": "TARGET_M8_LAGOON"
+      },
+      {
+        "folder": "Eagle_Nebula",
+        "header_OBJECT": "Sunflower",
+        "canonical_target": "TARGET_M16_EAGLE"
+      },
+      {
+        "folder": "M31",
+        "header_OBJECT": "Sunflower",
+        "canonical_target": "TARGET_M31_ANDROMEDA"
+      },
+      {
+        "folder": "NGC6823",
+        "header_OBJECT": "Sunflower",
+        "canonical_target": "TARGET_NGC6823_CLUSTER"
+      },
+      {
+        "folder": "Traingulum",
+        "header_OBJECT": "Sunflower",
+        "canonical_target": "TARGET_M33_TRIANGULUM"
+      },
+      {
+        "folder": "M28",
+        "header_OBJECT": "M12",
+        "canonical_target": "TARGET_M28_CLUSTER"
+      },
+      {
+        "folder": "M71",
+        "header_OBJECT": "M12",
+        "canonical_target": "TARGET_M71_CLUSTER"
+      }
+    ]
+  },
+  "raw_light_distributions": {
+    "median_adu_min": 3016.0,
+    "median_adu_p50": 3224.0,
+    "median_adu_max": 11416.0,
+    "bg_noise_hf_adu_min": 61.0,
+    "bg_noise_hf_adu_p50": 80.89,
+    "bg_noise_hf_adu_max": 397.82,
+    "gradient_snr_min": 0.68,
+    "gradient_snr_p50": 1.82,
+    "gradient_snr_max": 18.46,
+    "star_count_min": 44,
+    "star_count_p50": 1026,
+    "star_count_max": 5629
+  },
+  "calibration": {
+    "master_bias_median": 0.042512,
+    "master_bias_std": 5e-05,
+    "master_bias_temp_c": 23.1,
+    "master_dark_median": 0.042577,
+    "master_dark_max": 0.999954,
+    "master_dark_temp_c": -10.2,
+    "master_dark_hot_pixels": 319,
+    "master_dark_m101_hot_overlap": 1,
+    "master_dark_contains_bias_pedestal": true,
+    "master_flat_median": 0.36316,
+    "master_flat_min": 0.237146,
+    "master_flat_max": 0.459398,
+    "master_flat_bias_subtracted_median": 0.320646,
+    "master_flat_needs_bias_sub_and_norm": true,
+    "warm_iris_frames_gt_3c_delta": 36
+  },
+  "m33_noise2noise": {
+    "total_registered_files": 40,
+    "valid_registered_count": 39,
+    "defective_registered": [
+      {
+        "file": "r_M33_00001.fit",
+        "nonzero_pct": [
+          100.0,
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "even_half_count": 19,
+    "odd_half_count": 19,
+    "center_crop_inter_half_mse": 9.9e-07,
+    "center_crop_inter_half_psnr_db": 60.04,
+    "single_frame_noise_sigma": 0.002909,
+    "half_stack_noise_sigma": 0.000691,
+    "n2n_feasible": true
+  },
+  "splits": {
+    "total_unique_targets": 22,
+    "total_raw_frames": 1000,
+    "train_targets": [
+      "TARGET_IC5146_COCOON",
+      "TARGET_M101_PINWHEEL",
+      "TARGET_M12_CLUSTER",
+      "TARGET_M16_EAGLE",
+      "TARGET_M28_CLUSTER",
+      "TARGET_M51_WHIRLPOOL",
+      "TARGET_M5_CLUSTER",
+      "TARGET_M63_SUNFLOWER",
+      "TARGET_M71_CLUSTER",
+      "TARGET_M8_LAGOON",
+      "TARGET_NGC281_PACMAN",
+      "TARGET_NGC6823_CLUSTER",
+      "TARGET_NGC6888_CRESCENT",
+      "TARGET_NGC7023_IRIS"
+    ],
+    "val_targets": [
+      "TARGET_M13_CLUSTER",
+      "TARGET_M20_TRIFID",
+      "TARGET_M82_CIGAR",
+      "TARGET_NGC7380_WIZARD"
+    ],
+    "test_targets": [
+      "TARGET_M27_DUMBBELL",
+      "TARGET_M31_ANDROMEDA",
+      "TARGET_M33_TRIANGULUM",
+      "TARGET_NGC7293_HELIX"
+    ],
+    "split_frame_counts": {
+      "train": 560,
+      "test": 240,
+      "val": 200
+    },
+    "target_overlap_count": 0,
+    "cross_split_pixel_hash_count": 0,
+    "target_disjoint_verified": true
+  },
+  "trail_flagged_examples": [
+    "M13/2026-06-23_03-29-36__-10.00_60.00s_0031.fits",
+    "M31/2026-07-13_03-35-06__-10.00_60.00s_0017.fits",
+    "M31/2026-07-13_03-39-09__-10.00_60.00s_0021.fits",
+    "M63_Sunflower/2026-07-12_22-15-39__-10.00_60.00s_0007.fits",
+    "M71/2026-07-02_03-09-05__-10.10_60.00s_0022.fits",
+    "M71/2026-07-02_03-11-06__-10.00_60.00s_0024.fits",
+    "M82/2026-07-13_22-25-41__-10.00_60.00s_0014.fits",
+    "M82/2026-07-13_22-38-49__-10.00_60.00s_0027.fits",
+    "M82/2026-07-13_22-40-50__-10.00_60.00s_0029.fits",
+    "M82/2026-07-13_22-48-55__-10.00_60.00s_0037.fits",
+    "Wizard_Nebula/2026-06-24_04-05-15__-10.00_60.00s_0032.fits",
+    "Wizard_Nebula/2026-06-24_04-06-15__-10.00_60.00s_0033.fits",
+    "Wizard_Nebula/2026-06-24_04-07-16__-10.00_60.00s_0034.fits"
+  ],
+  "sample_images": [
+    "cal_master_bias.png",
+    "cal_master_dark.png",
+    "cal_master_flat.png",
+    "target_m31_andromeda.png",
+    "target_m51_whirlpool.png",
+    "target_lagoon_gradient.png",
+    "target_dumbbell_m27.png",
+    "target_m13_cluster.png",
+    "target_cocoon_dark.png",
+    "target_cocoon_twilight.png",
+    "trail_m31_0017.png",
+    "trail_m82_0014.png",
+    "trail_m13_0031.png",
+    "compare_m33_single_vs_stacked.png",
+    "compare_lagoon_raw_vs_calibrated.png"
+  ]
+}

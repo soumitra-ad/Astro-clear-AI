@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AstroClear AI — Visual Dataset & Physics Guide</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131822;
+      --border: #242c3d;
+      --text: #e5e9f0;
+      --muted: #9aa5b8;
+      --accent: #facc15;
+      --cyan: #38bdf8;
+      --green: #34d399;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65;
+    }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 32px 20px 64px; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { font-size: 2rem; color: #fff; margin-bottom: 8px; }
+    h2 { margin-top: 44px; padding-bottom: 8px; border-bottom: 1px solid var(--border); color: var(--accent); }
+    .lead { color: var(--muted); font-size: 1.05rem; margin-bottom: 24px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 20px 0; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpi .val { font-size: 1.55rem; font-weight: 700; color: var(--cyan); }
+    .kpi .lbl { font-size: 0.85rem; color: var(--muted); }
+    .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    .card img { width: 100%; border-radius: 6px; border: 1px solid var(--border); margin-top: 10px; display: block; }
+    .warn { background: rgba(250, 204, 21, 0.08); border-left: 4px solid var(--accent); padding: 14px 16px; border-radius: 6px; margin: 16px 0; }
+    .bayer-grid { display: inline-grid; grid-template-columns: repeat(4, 38px); gap: 4px; margin: 10px 0; }
+    .bayer-cell { height: 38px; display: flex; align-items: center; justify-content: center; font-weight: 700; border-radius: 4px; color: #0b0e14; }
+    .r { background: #f87171; } .g { background: #34d399; } .b { background: #60a5fa; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.92rem; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; background: #10141d; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .badge-train { background: rgba(56,189,248,0.18); color: var(--cyan); }
+    .badge-val { background: rgba(250,204,21,0.18); color: var(--accent); }
+    .badge-test { background: rgba(52,211,153,0.18); color: var(--green); }
+    code { background: #1a2130; padding: 2px 5px; border-radius: 4px; font-size: 0.88em; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AstroClear AI — Visual Dataset &amp; Astrophotography Guide</h1>
+  <p class="lead">
+    A visual, engineering-first walkthrough of the verified <strong>Cosmothon 2026 Dataset</strong>
+    (24.476 GB / 1,167 files across 22 celestial targets).
+    Every number and preview below comes directly from streaming verification of the actual FITS files.
+  </p>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="val">1,124</div><div class="lbl">Valid FITS / FIT Images (0 corrupted)</div></div>
+    <div class="kpi"><div class="val">1,000</div><div class="lbl">Raw 60s RGGB Light Frames (3008&times;3008)</div></div>
+    <div class="kpi"><div class="val">22</div><div class="lbl">Unique Deep-Sky Targets</div></div>
+    <div class="kpi"><div class="val">13</div><div class="lbl">Automated Trail-Screened Raw Frames</div></div>
+  </div>
+
+  <h2>1. What Are Astronomical FITS Files?</h2>
+  <div class="card">
+    <p>
+      Unlike JPEG or PNG images (8-bit, gamma-compressed, lossy), a <strong>FITS</strong> (<em>Flexible Image Transport System</em>) file stores
+      <strong>raw, linear sensor counts</strong> alongside a structured ASCII metadata header (camera, exposure time, sensor temperature, RA/Dec coordinates, Bayer pattern).
+    </p>
+    <ul>
+      <li><strong>Raw Lights (<code>.fits</code>):</strong> <code>3008 &times; 3008 &times; 1</code>, 16-bit unsigned integer (<code>BITPIX=16, BZERO=32768</code>) from a 14-bit <strong>ZWO ASI533MC Pro</strong> CMOS sensor (values step by 4 up to <code>65,532</code>).</li>
+      <li><strong>Calibration Masters &amp; Registered M33 Cubes (<code>.fit</code>):</strong> 32-bit IEEE floating-point (<code>BITPIX=-32</code>) normalized to <code>[0.0, 1.0]</code> by Siril.</li>
+    </ul>
+  </div>
+
+  <h2>2. Calibration Frames: Light, Bias, Dark &amp; Flat</h2>
+  <p>Before any AI model touches an astronomy photo, real optical and electronic artifacts must be removed mathematically:</p>
+  <div class="card-grid">
+    <div class="card">
+      <h3>Bias Frame (<code>Master_Bias.fit</code>)</h3>
+      <p>A near-zero exposure (<code>32 &mu;s</code>) taken with the shutter closed. It captures the electronic <strong>readout pedestal</strong> (median <code>0.042512</code> &approx; <code>2,786 ADU</code> at Gain 200, Offset 70) added to prevent negative pixel noise.</p>
+      <img src="sample_images/cal_master_bias.png" alt="Master Bias stretched preview" />
+    </div>
+    <div class="card">
+      <h3>Dark Frame (<code>Master_Dark.fit</code>)</h3>
+      <p>A <code>60.0 s</code> exposure in complete darkness at <code>-10.2&deg;C</code>. It captures <strong>thermal dark current + hot pixels</strong> (<code>319</code> bright pixels) <em>plus</em> the bias pedestal (median <code>0.042577</code>).</p>
+      <img src="sample_images/cal_master_dark.png" alt="Master Dark stretched preview" />
+    </div>
+    <div class="card">
+      <h3>Flat Frame (<code>Master_Flat.fit</code>)</h3>
+      <p>An evenly illuminated <code>0.05 s</code> exposure through the <strong>GSO 6&Prime; F/5</strong> telescope. It measures optical <strong>vignetting</strong> (corners fall to <code>0.237146</code> vs center <code>0.459398</code>) and dust shadows.</p>
+      <img src="sample_images/cal_master_flat.png" alt="Master Flat stretched preview" />
+    </div>
+  </div>
+
+  <div class="warn">
+    <strong>Critical Verified Pitfalls in This Dataset:</strong>
+    <ol>
+      <li><strong>Do NOT double-subtract Bias:</strong> <code>Master_Dark.fit</code> already contains the <code>~0.0425</code> bias pedestal!</li>
+      <li><strong>Hot-pixel mismatch:</strong> <code>Master_Dark.fit</code> was captured on a different telescope/date (<code>Skywatcher Newt 8 F5</code>) and shares <strong>1/319</strong> hot pixels with <code>M101</code>. Subtracting it pixel-by-pixel punches black holes; AstroClear AI uses pedestal-safe subtraction + local Bayer hot-pixel repair.</li>
+      <li><strong>Master Flat must be bias-subtracted and normalized:</strong> Subtract <code>Master_Bias</code> first (reducing median from <code>0.36316</code> to <code>0.320646</code>), then normalize each RGGB channel to median <code>1.0</code>.</li>
+      <li><strong>Master Bias temp mismatch &amp; Iris thermal ramp:</strong> <code>Master_Bias</code> was shot at <code>+23.1&deg;C</code>, and <code>36/40</code> frames in <code>Iris/</code> were captured warm (<code>+9.8&deg;C</code> cooling down).</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3>Light Frame Calibration Effect (<code>Lagoon</code>: Raw vs Calibrated)</h3>
+    <p>Dividing the dark-subtracted light frame by the bias-corrected, per-channel-normalized <code>Master_Flat</code> removes off-center vignetting and color imbalance without inventing detail.</p>
+    <img src="sample_images/compare_lagoon_raw_vs_calibrated.png" alt="Lagoon raw vs calibrated comparison" />
+  </div>
+
+  <h2>3. What Bayer <code>RGGB</code> Means</h2>
+  <div class="card">
+    <p>Color astro CMOS sensors use a 2&times;2 repeating color filter mosaic over a single monochrome pixel grid (<code>3008&times;3008&times;1</code>):</p>
+    <div class="bayer-grid">
+      <div class="bayer-cell r">R</div><div class="bayer-cell g">G1</div><div class="bayer-cell r">R</div><div class="bayer-cell g">G1</div>
+      <div class="bayer-cell g">G2</div><div class="bayer-cell b">B</div><div class="bayer-cell g">G2</div><div class="bayer-cell b">B</div>
+    </div>
+    <p>Calibrating and repairing hot pixels inside each separate subplane (<code>R, G1, G2, B</code> at <code>1504&times;1504</code>) prevents interpolating bad pixels or correlating shot noise across colors before debayering.</p>
+  </div>
+
+  <h2>4. Satellite Trails &amp; Background Gradients</h2>
+  <div class="card-grid">
+    <div class="card">
+      <h3>Satellite &amp; Aircraft Trails</h3>
+      <p>Fast moving satellites cross the field during a 60s exposure, leaving straight, thin bright streaks (sometimes double or multi-trail). Above: <code>M31_0017</code> and <code>M82_0014</code>.</p>
+      <img src="sample_images/trail_m31_0017.png" alt="M31 satellite trail" />
+      <img src="sample_images/trail_m82_0014.png" alt="M82 multi trail" />
+    </div>
+    <div class="card">
+      <h3>Background Glow &amp; Gradients</h3>
+      <p>Moonlight, low-altitude airmass, and dawn twilight create smooth bright sky ramps (HF noise spans <code>61.0–397.82 ADU</code>; gradient SNR reaches <code>18.46</code>). Compare dark vs twilight in <code>Cocoon</code>:</p>
+      <img src="sample_images/target_cocoon_dark.png" alt="Cocoon dark sky" />
+      <img src="sample_images/target_cocoon_twilight.png" alt="Cocoon twilight glow" />
+    </div>
+  </div>
+
+  <h2>5. Noise2Noise Training &amp; Useful Dataset Subsets</h2>
+  <div class="card">
+    <p>
+      In astrophotography, we rarely have a noiseless ground-truth photo for training. <strong>Noise2Noise</strong> solves this mathematically:
+      if you feed a network one noisy exposure (or half-stack) and supervise it with a <em>second independent noisy exposure</em> of the exact same aligned sky field,
+      random zero-mean shot/read noise averages out and the model learns to predict the true underlying signal!
+    </p>
+    <ul>
+      <li><strong>M33 Registered Sequence (<code>M33/r_M33_*.fit</code>):</strong> <code>39/40</code> aligned RGB frames are usable (<code>r_M33_00001.fit</code> is defective/sparse). Splitting into two interleaved 19-frame halves gives <code>60.04 dB</code> inter-half PSNR (`σ` drops from <code>0.002909</code> to <code>0.000691</code>).</li>
+      <li><strong>40 Duplicate Buffers Excluded:</strong> <code>M33/M33_00001..00040.fit</code> are pixel-identical to <code>M33/*.fits</code> and excluded from training counts.</li>
+      <li><strong>Strict Target-Disjoint Splits:</strong> Train = <code>14</code> targets (<code>560</code> frames), Val = <code>4</code> targets (<code>200</code> frames), Test = <code>4</code> targets (<code>240</code> frames). Zero target or pixel leakage.</li>
+    </ul>
+    <img src="sample_images/compare_m33_single_vs_stacked.png" alt="M33 single sub vs stacked" />
+  </div>
+
+  <h2>6. The 22 Unique Celestial Targets &amp; Sample Gallery</h2>
+  <div class="card-grid">
+    <div class="card">
+      <h3>Spiral Galaxy — Andromeda (<code>M31</code>)</h3>
+      <p>Bright galaxy core surrounded by faint outer dust lanes and strong spatial gradient.</p>
+      <img src="sample_images/target_m31_andromeda.png" alt="M31 Andromeda raw preview" />
+    </div>
+    <div class="card">
+      <h3>Face-on Spiral — Whirlpool (<code>M51</code>)</h3>
+      <p>Interacting spiral arms used in the target-disjoint training split.</p>
+      <img src="sample_images/target_m51_whirlpool.png" alt="M51 Whirlpool raw preview" />
+    </div>
+    <div class="card">
+      <h3>Planetary Nebula — Dumbbell (<code>M27</code>)</h3>
+      <p>Dense star field with glowing ionized gas shell (held-out test split).</p>
+      <img src="sample_images/target_dumbbell_m27.png" alt="Dumbbell M27 raw preview" />
+    </div>
+    <div class="card">
+      <h3>Globular Cluster — Hercules (<code>M13</code>)</h3>
+      <p>Thousands of resolved stars; validation split includes double-trail frame <code>M13_0031</code>.</p>
+      <img src="sample_images/target_m13_cluster.png" alt="M13 Globular Cluster raw preview" />
+    </div>
+    <div class="card">
+      <h3>Double Parallel Satellite Trail (<code>M13_0031</code>)</h3>
+      <p>Two closely spaced streaks crossing a dense star cluster.</p>
+      <img src="sample_images/trail_m13_0031.png" alt="M13 double satellite trail" />
+    </div>
+    <div class="card">
+      <h3>Moonlit Emission Nebula (<code>Lagoon M8</code>)</h3>
+      <p>Strong vignetting and low-altitude sky glow prior to calibration.</p>
+      <img src="sample_images/target_lagoon_gradient.png" alt="Lagoon Nebula raw gradient" />
+    </div>
+  </div>
+  <table>
+    <thead><tr><th>Folder</th><th>Celestial Object</th><th>Type</th><th>Raw Frames</th><th>Split</th></tr></thead>
+    <tbody>
+      <tr><td><code>Cocoon/</code></td><td>IC 5146 (Cocoon Nebula)</td><td>Emission / Reflection Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Cresent_Nebula/</code></td><td>NGC 6888 (Crescent Nebula)</td><td>Emission Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Dumbbell/</code></td><td>M27 / NGC 6853 (Dumbbell Nebula)</td><td>Planetary Nebula</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>Eagle_Nebula/</code></td><td>M16 (Eagle Nebula)</td><td>Emission Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Helix/</code></td><td>NGC 7293 (Helix Nebula)</td><td>Planetary Nebula</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>Iris/</code></td><td>NGC 7023 (Iris Nebula)</td><td>Reflection Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Lagoon/</code></td><td>M8 (Lagoon Nebula)</td><td>Emission Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M101/</code></td><td>M101 (Pinwheel Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M12/</code></td><td>M12 (NGC 6218)</td><td>Globular Cluster</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M13/</code></td><td>M13 (Hercules Globular Cluster)</td><td>Globular Cluster</td><td>40</td><td><span class='badge badge-val'>VAL</span></td></tr>
+<tr><td><code>M27_Dumbbell/</code></td><td>M27 / NGC 6853 (Dumbbell Nebula)</td><td>Planetary Nebula</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>M28/</code></td><td>M28 (NGC 6626)</td><td>Globular Cluster</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M31/</code></td><td>M31 (Andromeda Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>M33/</code></td><td>M33 (Triangulum Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>M5/</code></td><td>M5 (NGC 5904)</td><td>Globular Cluster</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M51/</code></td><td>M51 (Whirlpool Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M63_Sunflower/</code></td><td>M63 (Sunflower Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M71/</code></td><td>M71 (NGC 6838)</td><td>Globular Cluster</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>M82/</code></td><td>M82 (Cigar Galaxy)</td><td>Starburst Galaxy</td><td>40</td><td><span class='badge badge-val'>VAL</span></td></tr>
+<tr><td><code>NGC6823/</code></td><td>NGC 6823</td><td>Open Cluster / Emission Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Pacman/</code></td><td>NGC 281 (Pacman Nebula)</td><td>Emission Nebula</td><td>40</td><td><span class='badge badge-train'>TRAIN</span></td></tr>
+<tr><td><code>Traingulum/</code></td><td>M33 (Triangulum Galaxy)</td><td>Spiral Galaxy</td><td>40</td><td><span class='badge badge-test'>TEST</span></td></tr>
+<tr><td><code>Trifid/</code></td><td>M20 (Trifid Nebula)</td><td>Emission / Reflection Nebula</td><td>80</td><td><span class='badge badge-val'>VAL</span></td></tr>
+<tr><td><code>Wizard_Nebula/</code></td><td>NGC 7380 (Wizard Nebula)</td><td>Emission Nebula</td><td>40</td><td><span class='badge badge-val'>VAL</span></td></tr>
+
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
