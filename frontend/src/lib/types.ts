@@ -1,0 +1,241 @@
+export type FrameRole = "light" | "bias" | "dark" | "flat";
+
+export type DarkMode = "auto" | "bias_inclusive" | "bias_subtracted" | "off";
+
+export type BackgroundMethod = "poly2" | "poly3" | "rbf";
+
+export type DenoiseMode = "off" | "classical_bilateral" | "tiny_unet_n2n";
+
+export type JobStatusValue =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type CalibrationStatusValue =
+  | "FULLY_CALIBRATED"
+  | "PARTIALLY_CALIBRATED"
+  | "UNCALIBRATED";
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  version: string;
+}
+
+export interface DenoiseModeInfo {
+  available: boolean;
+  description: string;
+  checkpoint_path?: string;
+  reason?: string;
+  model_meta?: {
+    arch?: string;
+    width?: number;
+    params?: number;
+    num_train_patches?: number;
+    [key: string]: unknown;
+  } | null;
+}
+
+export interface CapabilitiesResponse {
+  denoise_modes: {
+    off: DenoiseModeInfo;
+    classical_bilateral: DenoiseModeInfo;
+    tiny_unet_n2n: DenoiseModeInfo;
+  };
+}
+
+export interface HeaderSummary {
+  valid: boolean;
+  width: number;
+  height: number;
+  channels: number;
+  ndim: number;
+  bitpix: number;
+  bayerpat: string | null;
+  instrume: string | null;
+  telescop: string | null;
+  object_hdr: string | null;
+  exptime_s: number | null;
+  gain: number | null;
+  offset: number | null;
+  ccd_temp_c: number | null;
+  focallen_mm: number | null;
+  date_obs: string | null;
+  ra_deg: number | null;
+  dec_deg: number | null;
+  imagetyp: string | null;
+}
+
+export interface UploadResponse {
+  upload_id: string;
+  owner_token: string;
+  display_filename: string;
+  role: FrameRole;
+  size_bytes: number;
+  header_summary: HeaderSummary;
+}
+
+export interface ValidateResponse {
+  upload_id: string | null;
+  valid: boolean;
+  summary: HeaderSummary;
+}
+
+export interface QuickMetrics {
+  pixel_min: number;
+  pixel_max: number;
+  pixel_median: number;
+  bg_noise_hf: number;
+  star_count_est: number;
+}
+
+export interface MetadataResponse {
+  upload_id: string;
+  display_filename: string;
+  role: FrameRole;
+  size_bytes: number;
+  header_summary: HeaderSummary;
+  quick_metrics: QuickMetrics;
+}
+
+export interface CalibrateJobRequest {
+  upload_id: string;
+  bias_upload_id?: string | null;
+  dark_upload_id?: string | null;
+  flat_upload_id?: string | null;
+  use_default_masters?: boolean;
+  dark_mode?: DarkMode;
+  repair_hot_pixels?: boolean;
+  strict_calibration?: boolean;
+}
+
+export interface ProcessJobRequest {
+  upload_id: string;
+  bias_upload_id?: string | null;
+  dark_upload_id?: string | null;
+  flat_upload_id?: string | null;
+  use_default_masters?: boolean;
+  enable_calibration?: boolean;
+  strict_calibration?: boolean;
+  dark_mode?: DarkMode;
+  repair_hot_pixels?: boolean;
+  enable_background_correction?: boolean;
+  background_method?: BackgroundMethod;
+  background_target_pedestal?: number | null;
+  enable_trail_detection?: boolean;
+  enable_trail_removal?: boolean;
+  trail_snr_thresh?: number;
+  denoise_mode?: DenoiseMode;
+}
+
+export interface JobCreateResponse {
+  job_id: string;
+  job_token: string;
+  kind: "calibrate" | "process";
+  status: JobStatusValue;
+  status_url: string;
+}
+
+export interface JobStatusResponse {
+  job_id: string;
+  kind: "calibrate" | "process";
+  status: JobStatusValue;
+  progress: number;
+  stage: string;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  available_artifacts: string[];
+  error: string | null;
+}
+
+export interface PreservationMetrics {
+  star_count_before: number;
+  star_count_after: number;
+  matched_star_count: number;
+  median_star_flux_ratio: number;
+  faint_star_flux_ratio: number;
+  fwhm_before_px: number;
+  fwhm_after_px: number;
+  bg_median_before: number;
+  bg_median_after: number;
+  bg_noise_mad_before: number;
+  bg_noise_mad_after: number;
+  bg_noise_hf_before: number;
+  bg_noise_hf_after: number;
+  gradient_ptp_before: number;
+  gradient_ptp_after: number;
+  gradient_snr_before: number;
+  gradient_snr_after: number;
+  extended_source_flux_ratio: number;
+  reconstructed_pixel_count: number;
+  reconstructed_pct: number;
+  negative_pixel_count_before: number;
+  negative_pixel_count_after: number;
+}
+
+export interface TrailRegion {
+  index?: number;
+  angle_deg?: number;
+  length_px?: number;
+  confidence?: number;
+  bbox?: [number, number, number, number];
+  pixel_count?: number;
+  [key: string]: unknown;
+}
+
+export interface CompareResponse {
+  job_id: string;
+  kind: "calibrate" | "process";
+  calibration_status: CalibrationStatusValue | string;
+  denoising?: {
+    mode: DenoiseMode | string;
+    applied: boolean;
+    [key: string]: unknown;
+  };
+  metrics: PreservationMetrics | Record<string, unknown>;
+  reconstructed_regions: TrailRegion[];
+  reconstruction_notice: string;
+  scientific_limitations: string[];
+  audit_report: Record<string, unknown>;
+  previews: {
+    before: string;
+    after: string;
+    trail_overlay: string | null;
+  };
+}
+
+export interface JobDeleteResponse {
+  job_id: string;
+  status: string;
+}
+
+export interface SessionImageRecord {
+  upload_id: string;
+  owner_token: string;
+  display_filename: string;
+  role: FrameRole;
+  size_bytes: number;
+  header_summary: HeaderSummary;
+  quick_metrics?: QuickMetrics;
+  uploaded_at: number;
+}
+
+export interface WorkspaceJobRecord {
+  job_id: string;
+  job_token: string;
+  kind: "calibrate" | "process";
+  input_filename: string;
+  status: JobStatusValue;
+  progress: number;
+  stage: string;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  available_artifacts: string[];
+  error: string | null;
+  denoise_mode: DenoiseMode;
+  compare?: CompareResponse;
+}
