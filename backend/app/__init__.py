@@ -1,0 +1,1 @@
+"""AstroClear AI backend package."""

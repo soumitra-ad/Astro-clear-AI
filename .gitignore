@@ -1,0 +1,54 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Python & Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Node / Next.js Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.vercel/
+npm-debug.log*
+
+# Astronomical Datasets & Large Scientific Files (Never commit raw data or large FITS)
+*.fits
+*.fit
+*.fts
+*.FITS
+*.FIT
+*.FTS
+*.seq
+*.lst
+Calibration_frames/
+data/
+raw_data/
+
+# Runtime Uploads, Temp Jobs, Processed Outputs, and Model Checkpoints
+backend/uploads/
+backend/outputs/
+backend/tmp_jobs/
+backend/checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
