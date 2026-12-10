@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,10 +33,13 @@ class CalibrationAuditRecord:
     applied_steps: list[str]
     bias_pedestal_included_in_dark: bool
     pedestal_subtracted: float
+    pedestal_source: str  # pixelwise_dark | pixelwise_bias | bias_pedestal | matched_dark_pedestal | none
+    dark_current_subtracted: bool
     bias_subtracted_from_flat: bool
     hot_pixel_count: int
     hot_pixel_per_channel: dict[str, int]
     hot_pixel_sample_yx: list[tuple[int, int]]
+    negative_pixel_count: int
     flat_channel_medians_before_norm: dict[str, float]
     scientific_limitations: list[str]
     compatibility: dict[str, Any]
@@ -116,11 +119,24 @@ def prepare_master_flat(
 class CalibrationEngine:
     """Scientific calibration engine using Astropy CCDData and ccdproc.
 
-    Enforces:
-    - Bias-pedestal awareness (never double-subtracts bias when Dark includes it).
-    - Strict per-frame compatibility checking (hardware, exposure, temp, optics, hot-pixel overlap).
-    - Bayer-domain hot-pixel repair prior to flat-field division.
-    - Full audit logging and raw input protection.
+    Fallback hierarchy for Dark / Bias calibration:
+    1. If Master_Dark is compatible and matches both temperature and sensor-unit
+       hot pixels: subtract Master_Dark pixelwise via ccdproc.subtract_dark (and
+       subtract Master_Bias first only if Master_Dark does not already include bias).
+    2. If Master_Dark has a hot-pixel mismatch, thermal mismatch, or is incompatible:
+       NEVER blindly subtract Master_Dark median as if it were bias.
+       - If a validated Master_Bias is available, apply bias subtraction using
+         Master_Bias (ccdproc.subtract_bias when same site/temp, or its robust
+         scalar median when Master_Bias originates from a different temp/site) and
+         record that dark-current subtraction was not applied.
+       - If no Master_Bias is available AND Master_Dark matches sensor, gain,
+         offset, exposure, AND temperature (only differing in hot-pixel map),
+         subtract median(Master_Dark) as the matched-condition dark+bias pedestal.
+       - If no Master_Bias is available AND Master_Dark also fails exposure or
+         temperature compatibility, reject under strict_incompatible=True or skip
+         both pedestal and flat division under strict_incompatible=False.
+    3. Preserve signed linear float32 residuals (clip_negative=False by default) so
+       cold pixels and zero-mean sky noise tails remain unbiased.
     """
 
     def __init__(
@@ -132,6 +148,7 @@ class CalibrationEngine:
         repair_hot_pixels: bool = True,
         min_flat_gain: float = 0.25,
         temp_tol_c: float = 3.0,
+        clip_negative: bool = False,
     ) -> None:
         if dark_mode not in ("auto", "pedestal", "pixelwise", "off"):
             raise ValueError(f"Invalid dark_mode={dark_mode!r}")
@@ -140,6 +157,7 @@ class CalibrationEngine:
         self.repair_hot_pixels = repair_hot_pixels
         self.min_flat_gain = min_flat_gain
         self.temp_tol_c = temp_tol_c
+        self.clip_negative = clip_negative
 
         self.master_bias, self.bias_hdr = self._load_optional_master(master_bias_path, "MASTER_BIAS")
         self.master_dark, self.dark_hdr = self._load_optional_master(master_dark_path, "MASTER_DARK")
@@ -178,6 +196,39 @@ class CalibrationEngine:
             raise FitsValidationError(f"{label} must be a 2D master frame, got shape {data.shape}")
         return data, hdr
 
+    def _apply_bias_fallback(
+        self,
+        work_ccd: CCDData,
+        bias_rep: CompatibilityReport,
+        strict_incompatible: bool,
+        applied: list[str],
+        limitations: list[str],
+    ) -> tuple[CCDData, float, str]:
+        """Apply validated Master_Bias (pixelwise or robust median when cross-site/temp)."""
+        if not bias_rep.is_usable:
+            msg = f"Incompatible Master_Bias: {'; '.join(bias_rep.errors)}"
+            if strict_incompatible:
+                raise CalibrationCompatibilityError(msg)
+            limitations.append(f"SKIPPED Master_Bias: {msg}")
+            return work_ccd, 0.0, "none"
+
+        assert self.master_bias is not None and self.bias_hdr is not None
+        bias_has_env_warn = any(
+            bias_rep.checks.get(k) == "WARN" for k in ("CCD-TEMP", "SITE_DATE")
+        )
+        if bias_has_env_warn:
+            b_ped = float(np.median(self.master_bias))
+            work_ccd.data = (work_ccd.data - np.float32(b_ped)).astype(np.float32, copy=False)
+            applied.append(f"validated_bias_pedestal_subtraction (median={b_ped:.6f})")
+            return work_ccd, b_ped, "bias_pedestal"
+
+        bias_ccd = to_ccd_data(self.master_bias, self.bias_hdr)
+        work_ccd = ccdproc.subtract_bias(work_ccd, bias_ccd)
+        work_ccd.data = work_ccd.data.astype(np.float32, copy=False)
+        b_ped = float(np.median(self.master_bias))
+        applied.append(f"ccdproc_bias_subtraction (median={b_ped:.6f})")
+        return work_ccd, b_ped, "pixelwise_bias"
+
     def calibrate_array(
         self,
         light_data: np.ndarray,
@@ -198,6 +249,8 @@ class CalibrationEngine:
         applied: list[str] = []
         limitations: list[str] = []
         pedestal = 0.0
+        pedestal_source = "none"
+        dark_current_subtracted = False
 
         raw_stars = detect_stars(light_data, bayerpat=bayerpat) if measure_stars else None
 
@@ -224,12 +277,11 @@ class CalibrationEngine:
             else None
         )
 
-        # Collect warnings into audit limitations
         for rep in (bias_rep, dark_rep, flat_rep):
             if rep is not None:
                 limitations.extend(rep.warnings)
 
-        # 1. Dark / Bias subtraction (NEVER double-subtract bias)
+        # 1. Dark / Bias subtraction (NEVER double-subtract bias; NEVER force mismatched dark median as bias)
         bias_included_in_dark = bool(self.bias_in_dark_info.get("bias_included_in_dark", False))
 
         if dark_rep is not None and self.dark_mode != "off":
@@ -238,22 +290,16 @@ class CalibrationEngine:
                 if strict_incompatible:
                     raise CalibrationCompatibilityError(msg)
                 limitations.append(f"SKIPPED Master_Dark: {msg}")
+                # Scientifically justified fallback: apply validated Master_Bias if available
+                if bias_rep is not None:
+                    work_ccd, b_ped, pedestal_source = self._apply_bias_fallback(
+                        work_ccd, bias_rep, strict_incompatible=False, applied=applied, limitations=limitations
+                    )
+                    pedestal += b_ped
+                    limitations.append(
+                        "Dark current was NOT subtracted because Master_Dark failed compatibility; only Bias pedestal was removed."
+                    )
             else:
-                # If dark does NOT include bias, subtract compatible Master_Bias first via ccdproc
-                if not bias_included_in_dark and bias_rep is not None:
-                    if not bias_rep.is_usable:
-                        msg = f"Incompatible Master_Bias: {'; '.join(bias_rep.errors)}"
-                        if strict_incompatible:
-                            raise CalibrationCompatibilityError(msg)
-                        limitations.append(f"SKIPPED Master_Bias: {msg}")
-                    else:
-                        bias_ccd = to_ccd_data(self.master_bias, self.bias_hdr)
-                        work_ccd = ccdproc.subtract_bias(work_ccd, bias_ccd)
-                        work_ccd.data = np.clip(work_ccd.data, 0.0, None).astype(np.float32)
-                        b_ped = float(np.median(self.master_bias))
-                        pedestal += b_ped
-                        applied.append(f"ccdproc_bias_subtraction (median={b_ped:.6f})")
-
                 has_hotpix_mismatch = any("does NOT match light sensor unit" in w for w in dark_rep.warnings)
                 has_temp_warn = any("CCD-TEMP mismatch" in w for w in dark_rep.warnings)
                 use_pixelwise = self.dark_mode == "pixelwise" or (
@@ -261,6 +307,11 @@ class CalibrationEngine:
                 )
 
                 if use_pixelwise:
+                    if not bias_included_in_dark and bias_rep is not None:
+                        work_ccd, b_ped, _ = self._apply_bias_fallback(
+                            work_ccd, bias_rep, strict_incompatible=strict_incompatible, applied=applied, limitations=limitations
+                        )
+                        pedestal += b_ped
                     light_exp = float(light_hdr.get("EXPTIME", 1.0)) * u.s
                     dark_exp = float(self.dark_hdr.get("EXPTIME", 1.0)) * u.s
                     dark_ccd = to_ccd_data(self.master_dark, self.dark_hdr)
@@ -271,31 +322,54 @@ class CalibrationEngine:
                         dark_exposure=dark_exp,
                         scale=False,
                     )
-                    work_ccd.data = np.clip(work_ccd.data, 0.0, None).astype(np.float32)
+                    work_ccd.data = work_ccd.data.astype(np.float32, copy=False)
                     d_ped = float(np.median(self.master_dark))
                     pedestal += d_ped
+                    pedestal_source = "pixelwise_dark"
+                    dark_current_subtracted = True
                     tag = "bias-inclusive" if bias_included_in_dark else "bias-subtracted"
                     applied.append(f"ccdproc_pixelwise_dark_subtraction ({tag}, med={d_ped:.6f})")
+                elif bias_rep is not None and self.dark_mode == "auto":
+                    # Master_Dark has hot-pixel or thermal mismatch -> do NOT subtract dark median as bias;
+                    # use validated Master_Bias pedestal instead and document remaining dark current.
+                    work_ccd, b_ped, pedestal_source = self._apply_bias_fallback(
+                        work_ccd, bias_rep, strict_incompatible=strict_incompatible, applied=applied, limitations=limitations
+                    )
+                    pedestal += b_ped
+                    limitations.append(
+                        "Dark-current subtraction skipped due to Master_Dark sensor-unit/thermal mismatch; applied validated Master_Bias pedestal only."
+                    )
+                elif not has_temp_warn:
+                    # No Master_Bias provided, but EXPTIME and CCD-TEMP match -> scalar matched dark+bias pedestal
+                    if bias_included_in_dark:
+                        d_ped = float(np.median(self.master_dark))
+                        work_ccd.data = (work_ccd.data - np.float32(d_ped)).astype(np.float32, copy=False)
+                        pedestal += d_ped
+                        pedestal_source = "matched_dark_pedestal"
+                        dark_current_subtracted = True
+                        applied.append(f"matched_temp_dark_pedestal_subtraction ({d_ped:.6f}, hotpix_mismatch)")
+                    else:
+                        limitations.append(
+                            "Master_Dark is bias-subtracted and no Master_Bias was provided; cannot safely remove bias pedestal."
+                        )
                 else:
-                    # Pedestal-safe scalar dark subtraction prevents dark-hole artifacts
-                    d_ped = float(np.median(self.master_dark))
-                    work_ccd.data = np.clip(work_ccd.data - np.float32(d_ped), 0.0, None).astype(np.float32)
-                    pedestal += d_ped
-                    reason = "hotpix_mismatch" if has_hotpix_mismatch else "temp_or_pedestal_mode"
-                    applied.append(f"pedestal_safe_dark_subtraction ({d_ped:.6f}, {reason})")
+                    # Temperature mismatch AND no Master_Bias: never use mismatched dark median as bias
+                    msg = (
+                        "Master_Dark has thermal mismatch and no Master_Bias is available; cannot safely estimate bias pedestal."
+                    )
+                    if strict_incompatible:
+                        raise CalibrationCompatibilityError(msg)
+                    limitations.append(f"SKIPPED Master_Dark: {msg}")
         elif bias_rep is not None:
-            if not bias_rep.is_usable:
-                msg = f"Incompatible Master_Bias: {'; '.join(bias_rep.errors)}"
-                if strict_incompatible:
-                    raise CalibrationCompatibilityError(msg)
-                limitations.append(f"SKIPPED Master_Bias: {msg}")
-            else:
-                bias_ccd = to_ccd_data(self.master_bias, self.bias_hdr)
-                work_ccd = ccdproc.subtract_bias(work_ccd, bias_ccd)
-                work_ccd.data = np.clip(work_ccd.data, 0.0, None).astype(np.float32)
-                b_ped = float(np.median(self.master_bias))
-                pedestal += b_ped
-                applied.append(f"ccdproc_bias_subtraction (median={b_ped:.6f})")
+            work_ccd, b_ped, pedestal_source = self._apply_bias_fallback(
+                work_ccd, bias_rep, strict_incompatible=strict_incompatible, applied=applied, limitations=limitations
+            )
+            pedestal += b_ped
+            if self.master_dark is None:
+                limitations.append("No Master_Dark provided; Bias-only pedestal subtraction applied.")
+
+        if self.clip_negative:
+            work_ccd.data = np.clip(work_ccd.data, 0.0, None).astype(np.float32, copy=False)
 
         # 2. Bayer-plane-aware hot pixel repair (before flat-field division)
         if self.repair_hot_pixels:
@@ -319,6 +393,10 @@ class CalibrationEngine:
                 if strict_incompatible:
                     raise CalibrationCompatibilityError(msg)
                 limitations.append(f"SKIPPED Master_Flat: {msg}")
+            elif pedestal_source == "none" and (self.master_bias is not None or self.master_dark is not None):
+                limitations.append(
+                    "SKIPPED Master_Flat: cannot apply flat-field division without first removing bias/dark pedestal."
+                )
             elif self._flat_norm_cache is not None:
                 flat_ccd = to_ccd_data(self._flat_norm_cache, self.flat_hdr)
                 work_ccd = ccdproc.flat_correct(
@@ -331,12 +409,13 @@ class CalibrationEngine:
                 applied.append("ccdproc_bayer_normalized_flat_division")
 
         out_data = work_ccd.data.astype(np.float32, copy=False)
+        neg_count = int(np.count_nonzero(out_data < 0.0))
         cal_stars = detect_stars(out_data, bayerpat=bayerpat) if measure_stars else None
 
         # Preserve original metadata and append FITS provenance history
         out_hdr = light_hdr.copy()
         out_hdr["CALSTAT"] = ("CALIBRATED", "AstroClear Level 3 scientific calibration")
-        out_hdr["CALPED"] = (round(pedestal, 6), "Total bias/dark pedestal subtracted [0..1]")
+        out_hdr["CALPED"] = (round(pedestal, 6), f"Pedestal subtracted [{pedestal_source}]")
         out_hdr["HOTPIXN"] = (hot_cnt, "Repaired Bayer hot/cold pixel count")
         for step in applied:
             out_hdr.add_history(f"AstroClear Cal: {step}")
@@ -346,10 +425,13 @@ class CalibrationEngine:
             applied_steps=applied,
             bias_pedestal_included_in_dark=bias_included_in_dark,
             pedestal_subtracted=round(pedestal, 6),
+            pedestal_source=pedestal_source,
+            dark_current_subtracted=dark_current_subtracted,
             bias_subtracted_from_flat=bool(self._flat_prep_stats.get("bias_subtracted", False)),
             hot_pixel_count=hot_cnt,
             hot_pixel_per_channel=hot_per_ch,
             hot_pixel_sample_yx=hot_coords,
+            negative_pixel_count=neg_count,
             flat_channel_medians_before_norm=self._flat_prep_stats.get("channel_medians_before_norm", {}),
             scientific_limitations=limitations,
             compatibility={
@@ -362,6 +444,7 @@ class CalibrationEngine:
                 "repair_hot_pixels": self.repair_hot_pixels,
                 "min_flat_gain": self.min_flat_gain,
                 "temp_tol_c": self.temp_tol_c,
+                "clip_negative": self.clip_negative,
                 "bayerpat": bayerpat,
             },
         )
