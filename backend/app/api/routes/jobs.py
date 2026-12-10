@@ -1,0 +1,166 @@
+"""Async calibration, restoration processing, status, compare, and download routes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
+
+from app.api.deps import get_job_manager
+from app.api.schemas import CalibrateRequest, JobStatusResponse, JobSubmittedResponse, ProcessRequest
+from app.security import extract_bearer_or_header_token, validate_resource_id
+from app.services.denoiser_service import CheckpointUnavailableError
+from app.services.job_manager import JobManager
+
+router = APIRouter(prefix="/api/v1", tags=["processing"])
+
+
+@router.get("/capabilities")
+def get_capabilities(jm: JobManager = Depends(get_job_manager)) -> dict[str, Any]:
+    """Report supported denoising modes and whether Tiny U-Net checkpoint is available."""
+    return jm.denoiser.get_capabilities()
+
+
+@router.post("/calibrate", response_model=JobSubmittedResponse, status_code=status.HTTP_202_ACCEPTED)
+async def submit_calibration_job(
+    body: CalibrateRequest,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> JobSubmittedResponse:
+    """Submit an asynchronous Level 3 scientific calibration job."""
+    uid = validate_resource_id(body.upload_id, "upload_id")
+    for extra in (body.bias_upload_id, body.dark_upload_id, body.flat_upload_id):
+        if extra is not None:
+            validate_resource_id(extra, "calibration_upload_id")
+
+    try:
+        job, job_token = await jm.submit_job("calibrate", uid, token, body.model_dump())
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return JobSubmittedResponse(
+        job_id=job.job_id,
+        job_token=job_token,
+        kind="calibrate",
+        status=job.status,
+        status_url=f"/api/v1/status/{job.job_id}",
+    )
+
+
+@router.post("/process", response_model=JobSubmittedResponse, status_code=status.HTTP_202_ACCEPTED)
+async def submit_process_job(
+    body: ProcessRequest,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> JobSubmittedResponse:
+    """Submit an asynchronous Level 3+4+5 astronomical restoration job."""
+    uid = validate_resource_id(body.upload_id, "upload_id")
+    for extra in (body.bias_upload_id, body.dark_upload_id, body.flat_upload_id):
+        if extra is not None:
+            validate_resource_id(extra, "calibration_upload_id")
+
+    try:
+        job, job_token = await jm.submit_job("process", uid, token, body.model_dump())
+    except CheckpointUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return JobSubmittedResponse(
+        job_id=job.job_id,
+        job_token=job_token,
+        kind="process",
+        status=job.status,
+        status_url=f"/api/v1/status/{job.job_id}",
+    )
+
+
+@router.get("/status/{job_id}", response_model=JobStatusResponse)
+def get_job_status(
+    job_id: str,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> JobStatusResponse:
+    """Poll asynchronous job status, progress percentage, and current stage."""
+    jid = validate_resource_id(job_id, "job_id")
+    try:
+        job = jm.get_job(jid, token)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return JobStatusResponse(
+        job_id=job.job_id,
+        kind=job.kind,
+        status=job.status,
+        progress=job.progress,
+        stage=job.stage,
+        created_at=job.created_at,
+        started_at=job.started_at,
+        finished_at=job.finished_at,
+        available_artifacts=sorted(job.artifacts.keys()),
+        error=job.error,
+    )
+
+
+@router.get("/compare/{job_id}")
+def compare_job_results(
+    job_id: str,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> dict[str, Any]:
+    """Return quantitative before/after preservation metrics, reconstructed regions, and preview URLs."""
+    jid = validate_resource_id(job_id, "job_id")
+    try:
+        job = jm.get_job(jid, token)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    if job.status != "completed" or job.compare_payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Comparison unavailable while job status is {job.status!r}.",
+        )
+    return job.compare_payload
+
+
+@router.get("/download/{job_id}/{artifact_name}")
+def download_job_artifact(
+    job_id: str,
+    artifact_name: str,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> FileResponse:
+    """Securely download an allowlisted output artifact owned by the caller."""
+    jid = validate_resource_id(job_id, "job_id")
+    try:
+        path, media_type = jm.get_artifact_path(jid, artifact_name, token)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    return FileResponse(
+        path=path,
+        media_type=media_type,
+        filename=f"{jid[:8]}_{artifact_name}",
+        headers={"Content-Disposition": f'attachment; filename="{jid[:8]}_{artifact_name}"'},
+    )
+
+
+@router.delete("/jobs/{job_id}")
+async def cancel_or_delete_job(
+    job_id: str,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> dict[str, Any]:
+    """Cancel a running/queued job and purge its temporary files."""
+    jid = validate_resource_id(job_id, "job_id")
+    try:
+        return await jm.cancel_job(jid, token)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
