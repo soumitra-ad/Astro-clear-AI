@@ -19,15 +19,26 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
 
+    # Storage & isolation (kept strictly outside public directories)
+    temp_dir: Path = Path("./tmp_jobs")
+    dataset_root: Path | None = None
+    checkpoint_path: Path = Path("./checkpoints/tiny_unet_bayer_n2n.pt")
+
+    # Resource & upload limits
     max_upload_mb: int = 64
     max_image_width: int = 6144
     max_image_height: int = 6144
+    max_concurrent_jobs: int = 2
     job_timeout_seconds: int = 120
     job_ttl_seconds: int = 3600
-    temp_dir: Path = Path("./tmp_jobs")
 
+    # API security
     cors_origins: str = "http://localhost:3000"
     rate_limit_per_minute: int = 60
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_mb * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:

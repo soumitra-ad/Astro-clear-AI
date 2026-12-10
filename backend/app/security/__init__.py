@@ -1,1 +1,34 @@
-"""Security validation and isolation package."""
+"""Defense-in-depth security primitives for AstroClear AI backend."""
+
+from app.security.auth import (
+    extract_bearer_or_header_token,
+    generate_owner_token,
+    hash_token,
+    validate_resource_id,
+    verify_ownership,
+)
+from app.security.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
+from app.security.validation import (
+    ALLOWED_FITS_EXTENSIONS,
+    ensure_within_base,
+    sanitize_display_filename,
+    stream_validated_upload,
+    validate_fits_extension,
+    validate_fits_structure,
+)
+
+__all__ = [
+    "ALLOWED_FITS_EXTENSIONS",
+    "RateLimitMiddleware",
+    "SecurityHeadersMiddleware",
+    "ensure_within_base",
+    "extract_bearer_or_header_token",
+    "generate_owner_token",
+    "hash_token",
+    "sanitize_display_filename",
+    "stream_validated_upload",
+    "validate_fits_extension",
+    "validate_fits_structure",
+    "validate_resource_id",
+    "verify_ownership",
+]

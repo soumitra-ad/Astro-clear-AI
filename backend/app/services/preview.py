@@ -1,0 +1,103 @@
+"""Non-mutating stretched PNG preview and trail-overlay generation for web inspection."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from app.processing.bayer import split_rggb_bayer
+
+
+def _to_rgb_display(img: np.ndarray, bayerpat: str = "RGGB") -> np.ndarray:
+    """Convert 2D Bayer (via half-res RGGB packing for speed) or 3D RGB to (H, W, 3) float32."""
+    if img.ndim == 2:
+        planes = split_rggb_bayer(img.astype(np.float32, copy=False), bayerpat=bayerpat)
+        g = 0.5 * (planes["G1"] + planes["G2"])
+        return np.stack([planes["R"], g, planes["B"]], axis=-1)
+    if img.ndim == 3 and img.shape[0] in (3, 4) and img.shape[1] > 16:
+        return np.transpose(img[:3].astype(np.float32, copy=False), (1, 2, 0))
+    if img.ndim == 3 and img.shape[2] >= 3:
+        return img[..., :3].astype(np.float32, copy=False)
+    raise ValueError(f"Unsupported image shape for preview: {img.shape}")
+
+
+def render_stretched_png(
+    img: np.ndarray,
+    out_path: Path,
+    bayerpat: str = "RGGB",
+    asinh_a: float = 0.08,
+    max_dim: int = 1024,
+    black_pct: float = 0.5,
+    white_pct: float = 99.6,
+    shared_bounds: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    """Render an 8-bit asinh-stretched PNG preview without mutating linear input data."""
+    rgb = _to_rgb_display(img, bayerpat=bayerpat)
+    # Neutralize per-channel sky pedestal for balanced visual stretch
+    meds = np.percentile(rgb[::2, ::2], 25, axis=(0, 1))
+    lo_med = float(np.min(meds))
+    shifted = np.clip(rgb - (meds[None, None, :] - lo_med), 0.0, None)
+
+    if shared_bounds is None:
+        vmin = float(np.percentile(shifted[::2, ::2], black_pct))
+        vmax = float(np.percentile(shifted[::2, ::2], white_pct))
+    else:
+        vmin, vmax = shared_bounds
+    if vmax <= vmin:
+        vmax = vmin + 1e-4
+
+    norm = np.clip((shifted - vmin) / (vmax - vmin), 0.0, 1.0)
+    stretched = np.arcsinh(norm / asinh_a) / np.arcsinh(1.0 / asinh_a)
+    u8 = np.clip(stretched * 255.0, 0, 255).astype(np.uint8)
+
+    pil_img = Image.fromarray(u8)
+    if max(pil_img.size) > max_dim:
+        pil_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pil_img.save(out_path, format="PNG", optimize=True)
+    return vmin, vmax
+
+
+def render_trail_overlay_png(
+    img: np.ndarray,
+    trail_mask: np.ndarray,
+    out_path: Path,
+    bayerpat: str = "RGGB",
+    max_dim: int = 1024,
+    bounds: tuple[float, float] | None = None,
+) -> None:
+    """Render stretched preview with detected satellite trail mask highlighted in amber/cyan."""
+    rgb = _to_rgb_display(img, bayerpat=bayerpat)
+    meds = np.percentile(rgb[::2, ::2], 25, axis=(0, 1))
+    lo_med = float(np.min(meds))
+    shifted = np.clip(rgb - (meds[None, None, :] - lo_med), 0.0, None)
+    vmin, vmax = bounds if bounds is not None else (
+        float(np.percentile(shifted[::2, ::2], 0.5)),
+        float(np.percentile(shifted[::2, ::2], 99.6)),
+    )
+    if vmax <= vmin:
+        vmax = vmin + 1e-4
+    norm = np.clip((shifted - vmin) / (vmax - vmin), 0.0, 1.0)
+    stretched = np.arcsinh(norm / 0.08) / np.arcsinh(1.0 / 0.08)
+    u8 = np.clip(stretched * 255.0, 0, 255).astype(np.uint8)
+
+    if img.ndim == 2:
+        m_planes = split_rggb_bayer(trail_mask.astype(np.uint8), bayerpat=bayerpat)
+        m_half = (m_planes["R"] > 0) | (m_planes["G1"] > 0) | (m_planes["G2"] > 0) | (m_planes["B"] > 0)
+    else:
+        m_half = trail_mask.astype(bool)
+
+    if np.any(m_half):
+        # Amber highlight (250, 204, 21) blended onto detected trail ribbon
+        overlay = u8.astype(np.float32)
+        highlight = np.array([250.0, 204.0, 21.0], dtype=np.float32)
+        overlay[m_half] = 0.35 * overlay[m_half] + 0.65 * highlight
+        u8 = np.clip(overlay, 0, 255).astype(np.uint8)
+
+    pil_img = Image.fromarray(u8)
+    if max(pil_img.size) > max_dim:
+        pil_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pil_img.save(out_path, format="PNG", optimize=True)

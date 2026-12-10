@@ -1,0 +1,591 @@
+"""Isolated async job execution, ownership tracking, and TTL cleanup."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+
+from app.config import Settings
+from app.processing import (
+    AstroClearPipeline,
+    CalibrationEngine,
+    PipelineConfig,
+    compute_preservation_metrics,
+    detect_stars,
+    load_fits,
+    save_fits,
+)
+from app.security import (
+    ensure_within_base,
+    generate_owner_token,
+    validate_fits_structure,
+    verify_ownership,
+)
+from app.services.denoiser_service import CheckpointUnavailableError, DenoiseMode, DenoiserService
+from app.services.preview import render_stretched_png, render_trail_overlay_png
+
+logger = logging.getLogger("astroclear.jobs")
+
+UploadRole = Literal["light", "bias", "dark", "flat"]
+JobKind = Literal["calibrate", "process"]
+JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+
+ALLOWLISTED_ARTIFACTS = {
+    "restored.fits": "application/fits",
+    "calibrated.fits": "application/fits",
+    "background_model.fits": "application/fits",
+    "trail_mask.fits": "application/fits",
+    "audit.json": "application/json",
+    "before_preview.png": "image/png",
+    "after_preview.png": "image/png",
+    "trail_overlay.png": "image/png",
+}
+
+
+@dataclass
+class UploadRecord:
+    upload_id: str
+    owner_digest: str
+    display_filename: str
+    role: UploadRole
+    file_path: Path
+    size_bytes: int
+    created_at: float
+    validation_summary: dict[str, Any] | None = None
+
+
+@dataclass
+class JobRecord:
+    job_id: str
+    kind: JobKind
+    owner_digest: str
+    upload_id: str
+    status: JobStatus = "queued"
+    progress: int = 0
+    stage: str = "queued"
+    created_at: float = field(default_factory=time.time)
+    started_at: float | None = None
+    finished_at: float | None = None
+    work_dir: Path = field(default_factory=Path)
+    output_dir: Path = field(default_factory=Path)
+    artifacts: dict[str, str] = field(default_factory=dict)
+    compare_payload: dict[str, Any] | None = None
+    error: str | None = None
+    cancelled_event: threading.Event = field(default_factory=threading.Event)
+    async_task: asyncio.Task[Any] | None = None
+
+
+class JobManager:
+    """Manages isolated uploads, concurrent bounded async jobs, and TTL cleanup."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.base_dir = Path(settings.temp_dir).resolve()
+        self.uploads_dir = self.base_dir / "uploads"
+        self.jobs_dir = self.base_dir / "jobs"
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+
+        self._lock = threading.Lock()
+        self._uploads: dict[str, UploadRecord] = {}
+        self._jobs: dict[str, JobRecord] = {}
+        self._semaphore: asyncio.Semaphore | None = None
+        self.denoiser = DenoiserService(settings.checkpoint_path)
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        if self._semaphore is None:
+            self._semaphore = asyncio.Semaphore(max(1, self.settings.max_concurrent_jobs))
+        return self._semaphore
+
+    def register_upload(
+        self,
+        upload_id: str,
+        display_filename: str,
+        role: UploadRole,
+        file_path: Path,
+        size_bytes: int,
+        validation_summary: dict[str, Any],
+        existing_token: str | None = None,
+    ) -> tuple[UploadRecord, str]:
+        self.cleanup_expired()
+        if existing_token and len(existing_token) >= 16:
+            from app.security import hash_token
+
+            token = existing_token
+            digest = hash_token(token)
+        else:
+            token, digest = generate_owner_token()
+        rec = UploadRecord(
+            upload_id=upload_id,
+            owner_digest=digest,
+            display_filename=display_filename,
+            role=role,
+            file_path=ensure_within_base(file_path, self.uploads_dir),
+            size_bytes=size_bytes,
+            created_at=time.time(),
+            validation_summary=validation_summary,
+        )
+        with self._lock:
+            self._uploads[upload_id] = rec
+        return rec, token
+
+    def get_upload(self, upload_id: str, token: str | None) -> UploadRecord:
+        self.cleanup_expired()
+        with self._lock:
+            rec = self._uploads.get(upload_id)
+        if rec is None:
+            raise LookupError("Upload not found or expired.")
+        verify_ownership(token, rec.owner_digest)
+        return rec
+
+    def get_metadata(self, upload_id: str, token: str | None) -> dict[str, Any]:
+        rec = self.get_upload(upload_id, token)
+        summary = validate_fits_structure(
+            rec.file_path,
+            max_width=self.settings.max_image_width,
+            max_height=self.settings.max_image_height,
+        )
+        data, _, _ = load_fits(rec.file_path)
+        bayerpat = summary.get("bayerpat") or "RGGB"
+        quick_stars = detect_stars(data, bayerpat=bayerpat) if data.ndim == 2 else None
+        return {
+            "upload_id": rec.upload_id,
+            "display_filename": rec.display_filename,
+            "role": rec.role,
+            "size_bytes": rec.size_bytes,
+            "header_summary": summary,
+            "quick_metrics": {
+                "pixel_min": round(float(np.min(data)), 6),
+                "pixel_max": round(float(np.max(data)), 6),
+                "pixel_median": round(float(np.median(data[::2, ::2] if data.ndim == 2 else data[:, ::2, ::2])), 6),
+                "bg_noise_hf": quick_stars.bg_noise_hf if quick_stars else None,
+                "star_count_est": quick_stars.star_count if quick_stars else None,
+            },
+        }
+
+    def _resolve_masters(
+        self,
+        token: str | None,
+        bias_upload_id: str | None,
+        dark_upload_id: str | None,
+        flat_upload_id: str | None,
+        use_default_masters: bool,
+    ) -> tuple[Path | None, Path | None, Path | None]:
+        bias_p = self.get_upload(bias_upload_id, token).file_path if bias_upload_id else None
+        dark_p = self.get_upload(dark_upload_id, token).file_path if dark_upload_id else None
+        flat_p = self.get_upload(flat_upload_id, token).file_path if flat_upload_id else None
+
+        if use_default_masters and self.settings.dataset_root:
+            cal_dir = Path(self.settings.dataset_root) / "Calibration_frames"
+            if cal_dir.is_dir():
+                if bias_p is None and (cal_dir / "Master_Bias.fit").is_file():
+                    bias_p = cal_dir / "Master_Bias.fit"
+                if dark_p is None and (cal_dir / "Master_Dark.fit").is_file():
+                    dark_p = cal_dir / "Master_Dark.fit"
+                if flat_p is None and (cal_dir / "Master_Flat.fit").is_file():
+                    flat_p = cal_dir / "Master_Flat.fit"
+        return bias_p, dark_p, flat_p
+
+    async def submit_job(
+        self,
+        kind: JobKind,
+        upload_id: str,
+        token: str | None,
+        params: dict[str, Any],
+    ) -> tuple[JobRecord, str]:
+        self.cleanup_expired()
+        upload_rec = self.get_upload(upload_id, token)
+
+        # Fail fast if tiny_unet_n2n requested when checkpoint is missing/incompatible
+        denoise_mode: DenoiseMode = params.get("denoise_mode", "off")
+        if kind == "process" and denoise_mode == "tiny_unet_n2n":
+            ok, reason, _ = self.denoiser.check_checkpoint()
+            if not ok:
+                raise CheckpointUnavailableError(reason)
+
+        bias_p, dark_p, flat_p = self._resolve_masters(
+            token=token,
+            bias_upload_id=params.get("bias_upload_id"),
+            dark_upload_id=params.get("dark_upload_id"),
+            flat_upload_id=params.get("flat_upload_id"),
+            use_default_masters=bool(params.get("use_default_masters", False)),
+        )
+
+        job_id = uuid.uuid4().hex
+        job_token, job_digest = generate_owner_token()
+        job_root = ensure_within_base(self.jobs_dir / job_id, self.jobs_dir)
+        work_dir = ensure_within_base(job_root / "work", job_root)
+        output_dir = ensure_within_base(job_root / "outputs", job_root)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        job = JobRecord(
+            job_id=job_id,
+            kind=kind,
+            owner_digest=job_digest,
+            upload_id=upload_rec.upload_id,
+            work_dir=work_dir,
+            output_dir=output_dir,
+        )
+        with self._lock:
+            self._jobs[job_id] = job
+
+        job.async_task = asyncio.create_task(
+            self._run_job_async(job, upload_rec.file_path, bias_p, dark_p, flat_p, params)
+        )
+        return job, job_token
+
+    async def _run_job_async(
+        self,
+        job: JobRecord,
+        light_path: Path,
+        bias_path: Path | None,
+        dark_path: Path | None,
+        flat_path: Path | None,
+        params: dict[str, Any],
+    ) -> None:
+        sem = self._get_semaphore()
+        async with sem:
+            if job.cancelled_event.is_set():
+                return
+            job.status = "running"
+            job.started_at = time.time()
+            job.progress = 10
+            job.stage = "loading_fits"
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._execute_job_sync,
+                        job,
+                        light_path,
+                        bias_path,
+                        dark_path,
+                        flat_path,
+                        params,
+                    ),
+                    timeout=self.settings.job_timeout_seconds,
+                )
+                if job.cancelled_event.is_set():
+                    job.status = "cancelled"
+                    job.stage = "cancelled"
+                else:
+                    job.status = "completed"
+                    job.progress = 100
+                    job.stage = "completed"
+            except asyncio.TimeoutError:
+                job.status = "failed"
+                job.stage = "timeout"
+                job.error = f"Processing exceeded timeout of {self.settings.job_timeout_seconds}s."
+                logger.warning("job_timeout job_id=%s", job.job_id)
+            except asyncio.CancelledError:
+                job.status = "cancelled"
+                job.stage = "cancelled"
+                job.error = "Job was cancelled."
+            except Exception as exc:
+                job.status = "failed"
+                job.stage = "failed"
+                job.error = str(exc)
+                logger.warning("job_failed job_id=%s error=%s", job.job_id, exc)
+            finally:
+                job.finished_at = time.time()
+                # Always purge transient work_dir; purge entire job_root if cancelled
+                if job.cancelled_event.is_set() or job.status == "cancelled":
+                    shutil.rmtree(self.jobs_dir / job.job_id, ignore_errors=True)
+                elif job.work_dir.exists():
+                    shutil.rmtree(job.work_dir, ignore_errors=True)
+
+    def _execute_job_sync(
+        self,
+        job: JobRecord,
+        light_path: Path,
+        bias_path: Path | None,
+        dark_path: Path | None,
+        flat_path: Path | None,
+        params: dict[str, Any],
+    ) -> None:
+        def _check_cancel() -> None:
+            if job.cancelled_event.is_set():
+                raise RuntimeError("Job cancelled by user.")
+
+        _check_cancel()
+        raw_data, raw_hdr, _ = load_fits(light_path)
+        bayerpat = str(raw_hdr.get("BAYERPAT", "RGGB")).strip() or "RGGB"
+        is_bayer = raw_data.ndim == 2
+
+        cal_engine: CalibrationEngine | None = None
+        if any(p is not None for p in (bias_path, dark_path, flat_path)):
+            job.progress = 20
+            job.stage = "initializing_calibration"
+            cal_engine = CalibrationEngine(
+                master_dark_path=dark_path,
+                master_flat_path=flat_path,
+                master_bias_path=bias_path,
+                dark_mode=str(params.get("dark_mode", "auto")),
+                repair_hot_pixels=bool(params.get("repair_hot_pixels", True)),
+            )
+
+        _check_cancel()
+        if job.kind == "calibrate":
+            if cal_engine is None:
+                raise ValueError("At least one calibration master (bias, dark, or flat) is required for /calibrate.")
+            job.progress = 55
+            job.stage = "calibrating"
+            cal_res = cal_engine.calibrate_array(
+                raw_data,
+                raw_hdr,
+                strict_incompatible=bool(params.get("strict_calibration", False)),
+                measure_stars=True,
+            )
+            _check_cancel()
+            job.progress = 85
+            job.stage = "saving_outputs"
+            out_fits = save_fits(
+                job.output_dir / "calibrated.fits",
+                cal_res.calibrated_bayer,
+                cal_res.header,
+                source_path=light_path,
+            )
+            render_stretched_png(raw_data, job.output_dir / "before_preview.png", bayerpat=bayerpat)
+            render_stretched_png(
+                cal_res.calibrated_bayer,
+                job.output_dir / "after_preview.png",
+                bayerpat=bayerpat,
+            )
+            audit = {
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "job_id": job.job_id,
+                "kind": "calibrate",
+                "calibration": cal_res.audit.to_dict(),
+                "before_stars": cal_res.raw_star_metrics.star_count if cal_res.raw_star_metrics else None,
+                "after_stars": cal_res.calibrated_star_metrics.star_count if cal_res.calibrated_star_metrics else None,
+            }
+            (job.output_dir / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
+            job.artifacts = {
+                "calibrated.fits": str(out_fits),
+                "audit.json": str(job.output_dir / "audit.json"),
+                "before_preview.png": str(job.output_dir / "before_preview.png"),
+                "after_preview.png": str(job.output_dir / "after_preview.png"),
+            }
+            job.compare_payload = {
+                "job_id": job.job_id,
+                "kind": "calibrate",
+                "calibration_status": "FULLY_CALIBRATED" if cal_res.audit.dark_current_subtracted else "PARTIALLY_CALIBRATED",
+                "metrics": {
+                    "before_stars": cal_res.raw_star_metrics.star_count if cal_res.raw_star_metrics else None,
+                    "after_stars": cal_res.calibrated_star_metrics.star_count if cal_res.calibrated_star_metrics else None,
+                    "pedestal_subtracted": cal_res.audit.pedestal_subtracted,
+                    "pedestal_source": cal_res.audit.pedestal_source,
+                    "hot_pixel_count": cal_res.audit.hot_pixel_count,
+                },
+                "scientific_limitations": cal_res.audit.scientific_limitations,
+                "audit_report": audit,
+                "previews": {
+                    "before": f"/api/v1/download/{job.job_id}/before_preview.png",
+                    "after": f"/api/v1/download/{job.job_id}/after_preview.png",
+                },
+            }
+            return
+
+        # Full /process pipeline
+        job.progress = 35
+        job.stage = "calibration_and_restoration"
+        pipe = AstroClearPipeline(calibrator=cal_engine)
+        cfg = PipelineConfig(
+            enable_calibration=bool(params.get("enable_calibration", True)) and cal_engine is not None,
+            strict_calibration=bool(params.get("strict_calibration", False)),
+            enable_background_correction=bool(params.get("enable_background_correction", True)),
+            background_method=str(params.get("background_method", "poly2")),
+            background_target_pedestal=params.get("background_target_pedestal"),
+            enable_trail_detection=bool(params.get("enable_trail_detection", True)),
+            enable_trail_removal=bool(params.get("enable_trail_removal", True)),
+            trail_snr_thresh=float(params.get("trail_snr_thresh", 3.8)),
+            enable_quality_assessment=False,
+        )
+        run_res = pipe.process_array(raw_data=raw_data, header=raw_hdr, config=cfg, source_path=light_path)
+        _check_cancel()
+
+        # Optional Level 5 Denoising stage (never silently substituted)
+        denoise_mode: DenoiseMode = params.get("denoise_mode", "off")
+        final_data = run_res.restored_data
+        denoise_info: dict[str, Any] = {"mode": "off", "applied": False}
+        if denoise_mode != "off":
+            job.progress = 65
+            job.stage = f"denoising_{denoise_mode}"
+            final_data, denoise_info = self.denoiser.apply(final_data, mode=denoise_mode, bayerpat=bayerpat)
+            run_res.header["DENOISE"] = (denoise_mode, "AstroClear optional denoising mode")
+            run_res.header.add_history(f"AstroClear Denoise: {denoise_mode}")
+        _check_cancel()
+
+        job.progress = 80
+        job.stage = "metrics_and_previews"
+        metrics = compute_preservation_metrics(
+            before_img=run_res.calibrated_data,
+            after_img=final_data,
+            is_bayer=is_bayer,
+            bayerpat=bayerpat,
+            reconstructed_mask=run_res.reconstructed_mask,
+            source_mask=run_res.background_result.source_mask if run_res.background_result else None,
+        )
+
+        # Render visual comparison PNGs without altering linear FITS
+        bounds = render_stretched_png(
+            run_res.calibrated_data,
+            job.output_dir / "before_preview.png",
+            bayerpat=bayerpat,
+        )
+        render_stretched_png(
+            final_data,
+            job.output_dir / "after_preview.png",
+            bayerpat=bayerpat,
+        )
+        artifacts: dict[str, str] = {
+            "before_preview.png": str(job.output_dir / "before_preview.png"),
+            "after_preview.png": str(job.output_dir / "after_preview.png"),
+        }
+
+        if run_res.trail_mask is not None and np.any(run_res.trail_mask):
+            render_trail_overlay_png(
+                run_res.calibrated_data,
+                run_res.trail_mask,
+                job.output_dir / "trail_overlay.png",
+                bayerpat=bayerpat,
+                bounds=bounds,
+            )
+            artifacts["trail_overlay.png"] = str(job.output_dir / "trail_overlay.png")
+            tm_path = save_fits(
+                job.output_dir / "trail_mask.fits",
+                run_res.trail_mask.astype(np.float32),
+                run_res.header,
+                source_path=light_path,
+            )
+            artifacts["trail_mask.fits"] = str(tm_path)
+
+        job.progress = 92
+        job.stage = "saving_outputs"
+        cal_path = save_fits(job.output_dir / "calibrated.fits", run_res.calibrated_data, run_res.header, source_path=light_path)
+        res_path = save_fits(job.output_dir / "restored.fits", final_data, run_res.header, source_path=light_path)
+        artifacts["calibrated.fits"] = str(cal_path)
+        artifacts["restored.fits"] = str(res_path)
+
+        if run_res.background_model is not None:
+            bg_path = save_fits(
+                job.output_dir / "background_model.fits",
+                run_res.background_model,
+                run_res.header,
+                source_path=light_path,
+            )
+            artifacts["background_model.fits"] = str(bg_path)
+
+        audit = dict(run_res.audit_report)
+        audit["denoising"] = denoise_info
+        audit["preservation_metrics"] = metrics.to_dict()
+        audit["job_id"] = job.job_id
+
+        audit_path = job.output_dir / "audit.json"
+        audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
+        artifacts["audit.json"] = str(audit_path)
+
+        limitations = []
+        if run_res.calibration_result is not None:
+            limitations.extend(run_res.calibration_result.audit.scientific_limitations)
+        elif not cfg.enable_calibration or cal_engine is None:
+            limitations.append("Frame processed without master calibration frames (UNCALIBRATED).")
+        if denoise_mode != "off":
+            limitations.append(
+                f"Denoising ({denoise_mode}) smooths stochastic noise; faint sub-threshold planetary/nebula structures may experience minor attenuation."
+            )
+
+        job.artifacts = artifacts
+        job.compare_payload = {
+            "job_id": job.job_id,
+            "kind": "process",
+            "calibration_status": run_res.calibration_status,
+            "denoising": denoise_info,
+            "metrics": metrics.to_dict(),
+            "reconstructed_regions": audit["trail_removal"]["reconstructed_regions"],
+            "reconstruction_notice": audit["trail_removal"]["reconstruction_notice"],
+            "scientific_limitations": limitations,
+            "audit_report": audit,
+            "previews": {
+                "before": f"/api/v1/download/{job.job_id}/before_preview.png",
+                "after": f"/api/v1/download/{job.job_id}/after_preview.png",
+                "trail_overlay": f"/api/v1/download/{job.job_id}/trail_overlay.png"
+                if "trail_overlay.png" in artifacts
+                else None,
+            },
+        }
+
+    def get_job(self, job_id: str, token: str | None) -> JobRecord:
+        self.cleanup_expired()
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise LookupError("Job not found or expired.")
+        verify_ownership(token, job.owner_digest)
+        return job
+
+    def get_artifact_path(self, job_id: str, artifact_name: str, token: str | None) -> tuple[Path, str]:
+        if artifact_name not in ALLOWLISTED_ARTIFACTS:
+            raise ValueError(f"Requested artifact {artifact_name!r} is not allowlisted.")
+        job = self.get_job(job_id, token)
+        if job.status != "completed":
+            raise RuntimeError(f"Job is in state {job.status!r}; artifacts are unavailable.")
+        raw_path = job.artifacts.get(artifact_name)
+        if not raw_path:
+            raise FileNotFoundError(f"Artifact {artifact_name!r} was not generated for this job.")
+        safe_path = ensure_within_base(Path(raw_path), job.output_dir)
+        if not safe_path.is_file():
+            raise FileNotFoundError(f"Artifact file missing on disk: {artifact_name}")
+        return safe_path, ALLOWLISTED_ARTIFACTS[artifact_name]
+
+    async def cancel_job(self, job_id: str, token: str | None) -> dict[str, Any]:
+        job = self.get_job(job_id, token)
+        job.cancelled_event.set()
+        if job.async_task and not job.async_task.done():
+            job.async_task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(job.async_task), timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
+        if job.status in ("queued", "running"):
+            job.status = "cancelled"
+            job.stage = "cancelled"
+            job.finished_at = time.time()
+        # Clean temporary files cleanly after background worker stops
+        job_root = self.jobs_dir / job.job_id
+        if job_root.exists():
+            shutil.rmtree(job_root, ignore_errors=True)
+        return {"job_id": job.job_id, "status": job.status}
+
+    def cleanup_expired(self, ttl_seconds: int | None = None) -> int:
+        ttl = self.settings.job_ttl_seconds if ttl_seconds is None else ttl_seconds
+        cutoff = time.time() - max(0, ttl)
+        removed = 0
+        with self._lock:
+            expired_uploads = [uid for uid, rec in self._uploads.items() if rec.created_at < cutoff]
+            for uid in expired_uploads:
+                rec = self._uploads.pop(uid)
+                shutil.rmtree(self.uploads_dir / rec.upload_id, ignore_errors=True)
+                removed += 1
+
+            expired_jobs = [
+                jid
+                for jid, j in self._jobs.items()
+                if (j.finished_at or j.created_at) < cutoff and j.status not in ("queued", "running")
+            ]
+            for jid in expired_jobs:
+                j = self._jobs.pop(jid)
+                shutil.rmtree(self.jobs_dir / j.job_id, ignore_errors=True)
+                removed += 1
+        return removed
