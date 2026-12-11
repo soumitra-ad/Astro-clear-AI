@@ -104,7 +104,10 @@ class JobManager:
         self._uploads: dict[str, UploadRecord] = {}
         self._jobs: dict[str, JobRecord] = {}
         self._semaphore: asyncio.Semaphore | None = None
-        self.denoiser = DenoiserService(settings.checkpoint_path)
+        self.denoiser = DenoiserService(
+            settings.checkpoint_path,
+            expected_sha256=settings.checkpoint_sha256 or None,
+        )
 
     def _get_semaphore(self) -> asyncio.Semaphore:
         if self._semaphore is None:

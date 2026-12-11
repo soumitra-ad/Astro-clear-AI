@@ -433,7 +433,7 @@ export default function WorkspacePage() {
                     type="url"
                     value={urlDraft}
                     onChange={(e) => setUrlDraft(e.target.value)}
-                    placeholder="http://127.0.0.1:8000"
+                    placeholder="https://api.your-astroclear-backend.example"
                     className="w-full rounded-md border border-border bg-[#070a10] px-3 py-2 font-mono text-xs text-slate-100"
                   />
                 </label>

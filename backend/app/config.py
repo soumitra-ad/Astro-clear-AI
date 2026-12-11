@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     temp_dir: Path = Path("./tmp_jobs")
     dataset_root: Path | None = None
     checkpoint_path: Path = Path("./checkpoints/tiny_unet_bayer_n2n.pt")
+    checkpoint_sha256: str = ""
 
     # Resource & upload limits
     max_upload_mb: int = 64

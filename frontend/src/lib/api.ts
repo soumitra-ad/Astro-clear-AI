@@ -13,12 +13,34 @@ import type {
   ValidateResponse,
 } from "./types";
 
-const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+const LOCAL_DEV_API_BASE = "http://127.0.0.1:8000";
+
+function isLocalBrowserHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
 
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
-  if (!configured) return DEFAULT_API_BASE;
-  return configured.replace(/\/+$/, "");
+  if (configured) return configured.replace(/\/+$/, "");
+  if (process.env.NODE_ENV !== "production" || isLocalBrowserHost()) {
+    return LOCAL_DEV_API_BASE;
+  }
+  return "";
+}
+
+function resolveApiBaseUrl(override?: string): string {
+  const baseUrl = (override ?? getApiBaseUrl()).trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    throw new AstroClearApiError(
+      "Backend API URL is not configured (NEXT_PUBLIC_API_BASE_URL is unset). Set it in Vercel environment variables or enter a backend URL in Workspace Settings.",
+      0,
+      true,
+      "Missing NEXT_PUBLIC_API_BASE_URL",
+    );
+  }
+  return baseUrl;
 }
 
 export class AstroClearApiError extends Error {
@@ -65,7 +87,7 @@ async function requestJson<T>(
   init: RequestInit = {},
   baseUrlOverride?: string,
 ): Promise<T> {
-  const baseUrl = (baseUrlOverride || getApiBaseUrl()).replace(/\/+$/, "");
+  const baseUrl = resolveApiBaseUrl(baseUrlOverride);
   const url = `${baseUrl}${path}`;
 
   let response: Response;
@@ -121,13 +143,19 @@ export function uploadFitsFile(
     onProgress?: (pct: number) => void;
   },
 ): Promise<UploadResponse> {
-  const baseUrl = (options?.baseUrlOverride || getApiBaseUrl()).replace(/\/+$/, "");
-  const url = `${baseUrl}/api/v1/upload`;
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("role", role);
-
   return new Promise<UploadResponse>((resolve, reject) => {
+    let baseUrl: string;
+    try {
+      baseUrl = resolveApiBaseUrl(options?.baseUrlOverride);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const url = `${baseUrl}/api/v1/upload`;
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("role", role);
+
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
     if (options?.ownerToken) {
@@ -309,7 +337,7 @@ export async function fetchAuthenticatedArtifactBlob(
   jobToken: string,
   baseUrlOverride?: string,
 ): Promise<Blob> {
-  const baseUrl = (baseUrlOverride || getApiBaseUrl()).replace(/\/+$/, "");
+  const baseUrl = resolveApiBaseUrl(baseUrlOverride);
   const url = `${baseUrl}/api/v1/download/${encodeURIComponent(jobId)}/${encodeURIComponent(artifactName)}`;
 
   let response: Response;
