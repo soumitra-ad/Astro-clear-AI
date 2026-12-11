@@ -428,6 +428,20 @@ export function ProcessingControlsPanel({
             );
           })}
         </div>
+
+        <p
+          role="note"
+          className={cn(
+            "rounded border px-2.5 py-2 text-[11px] leading-relaxed",
+            config.denoiseMode !== "off"
+              ? "border-amber-400/35 bg-amber-400/10 text-amber-100"
+              : "border-border/60 bg-[#0c111c] text-slate-400",
+          )}
+        >
+          Photometric notice: Optional denoising may alter faint-source photometry and smooth
+          extended astronomical structures. Keep <span className="font-mono">Off</span> when strict
+          quantitative photometry is required.
+        </p>
       </div>
 
       {compatibilityWarnings.length > 0 ? (

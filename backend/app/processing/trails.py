@@ -202,6 +202,173 @@ def _paint_ribbon(
     return int(np.count_nonzero(ribbon))
 
 
+def _extract_dense_cluster_spine(
+    ys_abs: np.ndarray,
+    xs_abs: np.ndarray,
+    snr_map_b: np.ndarray,
+    scale_b: float,
+    min_seed_diag_px: float,
+    max_perp_std_px: float,
+) -> tuple[np.ndarray, np.ndarray, float, float, float, float, float, float] | None:
+    """Recover a narrow linear trail piercing a dense star cluster without accepting wide galaxies."""
+    yc0 = ys_abs - float(np.mean(ys_abs))
+    xc0 = xs_abs - float(np.mean(xs_abs))
+    ev0, _ = np.linalg.eigh(np.cov(xc0, yc0))
+    elong0 = math.sqrt(max(float(ev0[1]), 1e-6) / max(float(ev0[0]), 1e-6))
+    # Require noticeable global axis dominance before spine search
+    if elong0 < 4.0:
+        return None
+
+    # Deterministic coarse-to-fine projection histogram (immune to off-axis cluster stars that tilt PCA)
+    band_bin = max(10.0 / scale_b, 2.0)
+    best_count = -1
+    best_theta = 0.0
+    best_offset = 0.0
+    for deg in np.linspace(0.0, 177.0, 60):
+        th = math.radians(float(deg))
+        nx, ny = -math.sin(th), math.cos(th)
+        d = xc0 * nx + yc0 * ny
+        d_min = float(np.min(d))
+        bins = int(math.ceil((float(np.max(d)) - d_min) / band_bin)) + 1
+        idx = np.clip(((d - d_min) / band_bin).astype(np.int32), 0, max(bins - 1, 0))
+        counts = np.bincount(idx, minlength=max(bins, 1))
+        pk = int(np.argmax(counts))
+        c_val = int(counts[pk])
+        if c_val > best_count:
+            best_count = c_val
+            best_theta = th
+            best_offset = d_min + (pk + 0.5) * band_bin
+
+    # Fine angular refinement (+/- 3 deg at 0.25 deg resolution)
+    fine_band = max(8.0 / scale_b, 1.5)
+    for deg_off in np.linspace(-3.0, 3.0, 25):
+        th = best_theta + math.radians(float(deg_off))
+        nx, ny = -math.sin(th), math.cos(th)
+        d = xc0 * nx + yc0 * ny
+        d_min = float(np.min(d))
+        bins = int(math.ceil((float(np.max(d)) - d_min) / fine_band)) + 1
+        idx = np.clip(((d - d_min) / fine_band).astype(np.int32), 0, max(bins - 1, 0))
+        counts = np.bincount(idx, minlength=max(bins, 1))
+        pk = int(np.argmax(counts))
+        c_val = int(counts[pk])
+        if c_val > best_count:
+            best_count = c_val
+            best_theta = th
+            best_offset = d_min + (pk + 0.5) * fine_band
+
+    vx, vy = math.cos(best_theta), math.sin(best_theta)
+    nx, ny = -vy, vx
+    d0 = xc0 * nx + yc0 * ny
+    in_init = np.abs(d0 - best_offset) <= (12.0 / scale_b)
+    if int(np.count_nonzero(in_init)) < 12:
+        return None
+    cy = float(np.mean(ys_abs[in_init]))
+    cx = float(np.mean(xs_abs[in_init]))
+
+    # Two-step SNR-weighted PCA polish strictly inside 10 full-res px corridor
+    in_mask = in_init
+    for tol_full in (12.0, 10.0):
+        d_perp_px = np.abs(-(xs_abs - cx) * vy + (ys_abs - cy) * vx) * scale_b
+        next_mask = d_perp_px <= tol_full
+        if int(np.count_nonzero(next_mask)) < 12:
+            return None
+        in_mask = next_mask
+        ys_in = ys_abs[in_mask]
+        xs_in = xs_abs[in_mask]
+        w = np.clip(snr_map_b[ys_in, xs_in], 1.0, 25.0)
+        w_sum = float(np.sum(w))
+        cy = float(np.sum(ys_in * w) / w_sum)
+        cx = float(np.sum(xs_in * w) / w_sum)
+        dy_c = ys_in - cy
+        dx_c = xs_in - cx
+        cov_w = np.array(
+            [
+                [np.sum(w * dx_c * dx_c) / w_sum, np.sum(w * dx_c * dy_c) / w_sum],
+                [np.sum(w * dx_c * dy_c) / w_sum, np.sum(w * dy_c * dy_c) / w_sum],
+            ],
+            dtype=np.float64,
+        )
+        _, evec = np.linalg.eigh(cov_w)
+        mv = evec[:, 1]
+        vx, vy = float(mv[0]), float(mv[1])
+
+    ys_core = ys_abs[in_mask]
+    xs_core = xs_abs[in_mask]
+    inlier_ratio = float(ys_core.size) / float(ys_abs.size)
+    # A wide galaxy/nebula blob has low spine concentration compared to a streak + sparse overlapping cluster stars
+    if inlier_ratio < 0.48:
+        return None
+
+    dy_c = ys_core - cy
+    dx_c = xs_core - cx
+    ev_c, _ = np.linalg.eigh(np.cov(dx_c, dy_c))
+    elong_c = math.sqrt(max(float(ev_c[1]), 1e-6) / max(float(ev_c[0]), 1e-6))
+    perp_c = math.sqrt(max(float(ev_c[0]), 1e-6)) * scale_b
+    if elong_c < 14.0 or perp_c > min(6.5, max_perp_std_px):
+        return None
+
+    proj_t = dx_c * vx + dy_c * vy
+    span_bin = float(np.max(proj_t) - np.min(proj_t))
+    if span_bin < min_seed_diag_px:
+        return None
+
+    # Sharp cross-sectional contrast check: ridge SNR at +/-16 full px flanks must drop sharply below centerline SNR
+    h_b, w_b = snr_map_b.shape
+    t_samples = np.linspace(float(np.min(proj_t)), float(np.max(proj_t)), 48)
+    cen_vals = []
+    flank_vals = []
+    for ts in t_samples:
+        sy = int(round(cy + ts * vy))
+        sx = int(round(cx + ts * vx))
+        if 0 <= sy < h_b and 0 <= sx < w_b:
+            cen_vals.append(float(snr_map_b[sy, sx]))
+        for sign in (-1.0, 1.0):
+            fy = int(round(cy + ts * vy + sign * (16.0 / scale_b) * vx))
+            fx = int(round(cx + ts * vx - sign * (16.0 / scale_b) * vy))
+            if 0 <= fy < h_b and 0 <= fx < w_b:
+                flank_vals.append(float(snr_map_b[fy, fx]))
+    if not cen_vals or not flank_vals:
+        return None
+    med_cen = float(np.median(cen_vals))
+    med_flank = float(np.median(flank_vals))
+    if med_cen < 3.0 or med_flank > 0.35 * med_cen:
+        return None
+
+    return ys_core, xs_core, float(np.mean(ys_core)), float(np.mean(xs_core)), vy, vx, elong_c, perp_c
+
+
+def _estimate_empirical_half_width(
+    snr_map_b: np.ndarray,
+    cy_f: float,
+    cx_f: float,
+    vy: float,
+    vx: float,
+    t0_f: float,
+    t1_f: float,
+    scale_b: float,
+    base_half_w: float,
+    p90_snr: float,
+) -> float:
+    """Measure streak shoulder extent in ridge SNR map so wide bright trails get full margin."""
+    half_w = float(base_half_w) + (3.0 if p90_snr > 35.0 else 0.0)
+    h_b, w_b = snr_map_b.shape
+    ts = np.linspace(t0_f, t1_f, 64)
+    wing_hw = base_half_w
+    for d_full in np.arange(base_half_w, base_half_w + 5.0, 1.0):
+        samples = []
+        for t in ts:
+            for sign in (-1.0, 1.0):
+                yf = cy_f + t * vy + sign * d_full * vx
+                xf = cx_f + t * vx - sign * d_full * vy
+                yb = int(round(yf / scale_b))
+                xb = int(round(xf / scale_b))
+                if 0 <= yb < h_b and 0 <= xb < w_b:
+                    samples.append(float(snr_map_b[yb, xb]))
+        if samples and float(np.percentile(samples, 60)) > 1.4:
+            wing_hw = float(d_full) + 2.0
+    return float(min(max(half_w, wing_hw), base_half_w + 5.0))
+
+
 def detect_and_mask_trails(
     img: np.ndarray,
     is_bayer: bool = True,
@@ -213,7 +380,7 @@ def detect_and_mask_trails(
     mask_dilate_full_px: int = 6,
 ) -> TrailDetectionResult:
     """Detect satellite/aircraft streaks via high-pass ridge filtering, 2x2 SNR boost,
-    star-core exclusion, and collinear segment merging."""
+    star-core exclusion, dense-cluster spine extraction, and collinear segment merging."""
     if img.ndim == 2 and is_bayer:
         planes = split_rggb_bayer(img.astype(np.float32, copy=False), bayerpat=bayerpat)
         plane = 0.5 * (planes["G1"] + planes["G2"])
@@ -261,29 +428,69 @@ def detect_and_mask_trails(
     lbl_b, n_b = ndimage.label(closed_b, structure=np.ones((3, 3), dtype=int))
 
     seed_lines: list[dict[str, Any]] = []
+    tail_fragments: list[dict[str, Any]] = []
     if n_b > 0:
         slices = ndimage.find_objects(lbl_b)
         min_seed_diag = (0.45 * min_length_px) / scale_b
+        min_frag_diag = 10.0
         for idx, sl in enumerate(slices, start=1):
             if sl is None:
                 continue
             sh = sl[0].stop - sl[0].start
             sw = sl[1].stop - sl[1].start
-            if math.hypot(sh, sw) < min_seed_diag:
+            diag_b = math.hypot(sh, sw)
+            if diag_b < min_frag_diag:
                 continue
             cm = lbl_b[sl] == idx
             ys, xs = np.nonzero(cm)
             ys_abs = ys + sl[0].start
             xs_abs = xs + sl[1].start
-            yc, xc = ys_abs - ys_abs.mean(), xs_abs - xs_abs.mean()
             if ys_abs.size < 8:
                 continue
+            yc, xc = ys_abs - ys_abs.mean(), xs_abs - xs_abs.mean()
             ev, evec = np.linalg.eigh(np.cov(xc, yc))
             elong = math.sqrt(max(float(ev[1]), 1e-6) / max(float(ev[0]), 1e-6))
             perp = math.sqrt(max(float(ev[0]), 1e-6)) * scale_b
-            if elong >= 10.0 and perp <= max_perp_std_px:
-                mv = evec[:, 1]
-                seed_lines.append(
+            mv = evec[:, 1]
+
+            if diag_b >= min_seed_diag:
+                if elong >= 10.0 and perp <= max_perp_std_px:
+                    seed_lines.append(
+                        {
+                            "ys": ys_abs,
+                            "xs": xs_abs,
+                            "cy": float(ys_abs.mean()),
+                            "cx": float(xs_abs.mean()),
+                            "vy": float(mv[1]),
+                            "vx": float(mv[0]),
+                            "merged": False,
+                        }
+                    )
+                elif perp > max_perp_std_px:
+                    # Recover streaks fused with compact cluster stars along part of their length
+                    spine = _extract_dense_cluster_spine(
+                        ys_abs,
+                        xs_abs,
+                        snr_map_b=snr_map_b,
+                        scale_b=scale_b,
+                        min_seed_diag_px=min_seed_diag,
+                        max_perp_std_px=max_perp_std_px,
+                    )
+                    if spine is not None:
+                        ys_c, xs_c, cy_c, cx_c, vy_c, vx_c, _, _ = spine
+                        seed_lines.append(
+                            {
+                                "ys": ys_c,
+                                "xs": xs_c,
+                                "cy": cy_c,
+                                "cx": cx_c,
+                                "vy": vy_c,
+                                "vx": vx_c,
+                                "merged": False,
+                            }
+                        )
+            elif elong >= 6.0 and perp <= min(6.0, max_perp_std_px):
+                tail_fragments.append(
                     {
                         "ys": ys_abs,
                         "xs": xs_abs,
@@ -315,6 +522,26 @@ def detect_and_mask_trails(
                 s2["merged"] = True
                 ys_list.append(s2["ys"])
                 xs_list.append(s2["xs"])
+
+        # Absorb shorter aligned tail fragments only if they lie near the validated trajectory
+        ys_cur = np.concatenate(ys_list)
+        xs_cur = np.concatenate(xs_list)
+        t_cur = (xs_cur - s1["cx"]) * s1["vx"] + (ys_cur - s1["cy"]) * s1["vy"]
+        t_lo = float(np.min(t_cur)) * scale_b
+        t_hi = float(np.max(t_cur)) * scale_b
+        for frag in tail_fragments:
+            if frag["merged"]:
+                continue
+            if abs(s1["vx"] * frag["vx"] + s1["vy"] * frag["vy"]) < cos_tol:
+                continue
+            d_perp = abs(-(frag["cx"] - s1["cx"]) * s1["vy"] + (frag["cy"] - s1["cy"]) * s1["vx"]) * scale_b
+            if d_perp > 12.0:
+                continue
+            t_f = ((frag["cx"] - s1["cx"]) * s1["vx"] + (frag["cy"] - s1["cy"]) * s1["vy"]) * scale_b
+            if (t_lo - 220.0) <= t_f <= (t_hi + 220.0):
+                frag["merged"] = True
+                ys_list.append(frag["ys"])
+                xs_list.append(frag["xs"])
         groups.append((np.concatenate(ys_list), np.concatenate(xs_list)))
 
     candidates: list[TrailCandidate] = []
@@ -335,7 +562,18 @@ def detect_and_mask_trails(
         if res is None:
             continue
         cand, cy_f, cx_f, vy, vx, t0_f, t1_f = res
-        half_w = float(mask_dilate_full_px) + (3.0 if cand.p90_snr > 35.0 else 0.0)
+        half_w = _estimate_empirical_half_width(
+            snr_map_b,
+            cy_f=cy_f,
+            cx_f=cx_f,
+            vy=vy,
+            vx=vx,
+            t0_f=t0_f,
+            t1_f=t1_f,
+            scale_b=scale_b,
+            base_half_w=float(mask_dilate_full_px),
+            p90_snr=cand.p90_snr,
+        )
         cand.half_width_px = half_w
         cand.masked_pixel_count = _paint_ribbon(mask_full, cy_f, cx_f, vy, vx, t0_f, t1_f, half_w=half_w)
         candidates.append(cand)
@@ -361,7 +599,7 @@ def inpaint_trail_mask(
     mask_full: np.ndarray,
     is_bayer: bool = True,
     bayerpat: str = "RGGB",
-    n_iters: int = 40,
+    n_iters: int = 90,
     candidates: list[TrailCandidate] | None = None,
 ) -> TrailRemovalResult:
     """Bayer-aware harmonic inpainting strictly inside `mask_full`.

@@ -1,0 +1,7 @@
+benchmark,mode,bg_hf,linear_psnr_db,linear_ssim,asinh_psnr_db,asinh_ssim,fixed_flux_ratio,runtime_s
+M33_sub0_vs_20frame_bayer_stack,off,0.002508,40.876,0.98339,7.085,0.00475,1.0,0.0
+M33_sub0_vs_20frame_bayer_stack,classical_bilateral,0.001182,41.317,0.9921,8.529,0.00701,0.9768,0.278
+M33_sub0_vs_20frame_bayer_stack,tiny_unet_n2n,0.000734,40.959,0.99187,8.234,0.00591,0.9577,3.183
+Synthetic_StarNebula_Ref,off,0.001869,51.42,0.99342,12.613,0.1938,1.0,0.0
+Synthetic_StarNebula_Ref,classical_bilateral,0.000852,55.545,0.99767,14.279,0.24269,0.9972,0.0093
+Synthetic_StarNebula_Ref,tiny_unet_n2n,0.000594,50.226,0.99665,13.888,0.21816,1.0046,0.0502
