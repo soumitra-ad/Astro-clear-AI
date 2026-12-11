@@ -1,0 +1,73 @@
+seed: 42
+dataset_root: /Users/soumitraadak/Desktop/Cosmothon_2026_Dataset
+checkpoint_path: /Users/soumitraadak/Desktop/Cosmothon_2026_Dataset/AstroClearAI/backend/checkpoints/tiny_unet_bayer_n2n.pt
+results_dir: /Users/soumitraadak/Desktop/Cosmothon_2026_Dataset/AstroClearAI/evaluation/results
+
+calibration_eval:
+  # Validation + Held-out Test frames (M33 remains strictly evaluation-only, never tuned on)
+  frames:
+    - split: val
+      target: M13
+      rel_path: M13/2026-06-23_02-58-16__-10.00_60.00s_0000.fits
+    - split: val
+      target: Wizard_Nebula
+      rel_path: Wizard_Nebula/2026-06-24_03-32-54__-10.30_60.00s_0000.fits
+    - split: test
+      target: M31
+      rel_path: M31/2026-07-13_03-17-55__-10.20_60.00s_0000.fits
+    - split: test
+      target: M31
+      rel_path: M31/2026-07-13_03-35-06__-10.00_60.00s_0017.fits
+    - split: test
+      target: Helix
+      rel_path: Helix/2026-07-03_02-36-55__-10.30_60.00s_0000.fits
+
+background_eval:
+  methods:
+    - poly2
+    - poly3
+
+trail_eval:
+  clean_frames:
+    - split: val
+      rel_path: M13/2026-06-23_02-58-16__-10.00_60.00s_0000.fits
+    - split: val
+      rel_path: M82/2026-07-13_22-11-32__-10.10_60.00s_0000.fits
+    - split: test
+      rel_path: M31/2026-07-13_03-17-55__-10.20_60.00s_0000.fits
+    - split: test
+      rel_path: Dumbbell/2026-07-20_01-41-30__-10.00_60.00s_0000.fits
+  real_trail_frames:
+    - split: val
+      rel_path: M13/2026-06-23_03-29-36__-10.00_60.00s_0031.fits
+    - split: val
+      rel_path: M82/2026-07-13_22-25-41__-10.00_60.00s_0014.fits
+    - split: test
+      rel_path: M31/2026-07-13_03-35-06__-10.00_60.00s_0017.fits
+    - split: test
+      rel_path: Helix/2026-07-03_02-36-55__-10.30_60.00s_0000.fits
+    - split: test
+      rel_path: Traingulum/2026-07-13_03-06-21__-10.00_60.00s_0036.fits
+
+denoising_eval:
+  modes:
+    - "off"
+    - "classical_bilateral"
+    - "tiny_unet_n2n"
+  val_frames:
+    - M13/2026-06-23_02-58-16__-10.00_60.00s_0000.fits
+    - Wizard_Nebula/2026-06-24_03-32-54__-10.30_60.00s_0000.fits
+    - M82/2026-07-13_22-11-32__-10.10_60.00s_0000.fits
+  test_frames:
+    - M31/2026-07-13_03-17-55__-10.20_60.00s_0000.fits
+    - M31/2026-07-13_03-35-06__-10.00_60.00s_0017.fits
+    - Dumbbell/2026-07-20_01-41-30__-10.00_60.00s_0000.fits
+    - Helix/2026-07-03_02-36-55__-10.30_60.00s_0000.fits
+    - Traingulum/2026-07-13_02-29-58__-10.30_60.00s_0000.fits
+  m33_reference_eval:
+    clean_stack_start_idx: 20
+    clean_stack_end_idx: 40
+
+performance_eval:
+  repeats: 3
+  representative_frame: M31/2026-07-13_03-35-06__-10.00_60.00s_0017.fits

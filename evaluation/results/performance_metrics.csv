@@ -1,0 +1,2 @@
+frame_name,width,height,file_size_mb,repeats,load_fits_median_s,calibrate_median_s,background_poly2_median_s,trail_detect_median_s,trail_inpaint_median_s,denoise_classical_median_s,denoise_tiny_unet_median_s,total_off_median_s,total_classical_median_s,total_tiny_unet_median_s,peak_python_heap_mb,process_max_rss_mb
+2026-07-13_03-35-06__-10.00_60.00s_0017.fits,3008,3008,17.27,3,0.0123,1.4502,0.7822,0.1577,1.2706,0.2568,2.9832,3.673,3.9298,6.6562,480.01,5334.59

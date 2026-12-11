@@ -41,6 +41,8 @@ backend/uploads/
 backend/outputs/
 backend/tmp_jobs/
 backend/checkpoints/
+evaluation/results/*.npy
+evaluation/results/*.npz
 *.pt
 *.pth
 *.ckpt

@@ -1,0 +1,4 @@
+frame_name,scenario,amplitude,gt_trail_pixels,pred_mask_pixels,trails_detected,precision,recall,f1_score,iou,unaffected_bitwise_equal,psnr_injected_db,psnr_restored_db,ssim_injected,ssim_restored,near_trail_fixed_flux_ratio,runtime_detect_s,runtime_inpaint_s
+2026-06-23_02-58-16__-10.00_60.00s_0000.fits,bright_straight_val_M13,0.055,18337,0,0,0.0,0.0,0.0,0.0,True,38.052,38.052,0.99324,0.99324,1.0,0.1486,0.0013
+2026-06-23_02-58-16__-10.00_60.00s_0000.fits,broken_moderate_val_M13,0.035,14992,51081,1,0.5429,0.9993,0.7036,0.5428,True,42.877,45.255,0.9954,0.99896,1.0,0.1699,1.3524
+2026-07-13_03-17-55__-10.20_60.00s_0000.fits,faint_straight_test_M31,0.018,18353,37713,1,0.8653,0.9844,0.921,0.8588,True,48.997,53.975,0.99607,0.99946,1.0,0.1824,1.3695
