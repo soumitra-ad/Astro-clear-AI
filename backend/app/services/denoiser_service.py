@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
 from typing import Any, Literal
@@ -17,11 +19,20 @@ class CheckpointUnavailableError(RuntimeError):
     """Raised when tiny_unet_n2n is requested without a valid compatible checkpoint."""
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
 class DenoiserService:
     """Manages optional denoising modes without ever silently substituting models."""
 
-    def __init__(self, checkpoint_path: Path) -> None:
+    def __init__(self, checkpoint_path: Path, expected_sha256: str | None = None) -> None:
         self.checkpoint_path = Path(checkpoint_path)
+        self.expected_sha256 = (expected_sha256 or "").strip().lower() or None
         self._cached_denoiser: BayerDenoiser | None = None
 
     def get_capabilities(self) -> dict[str, Any]:
@@ -68,6 +79,18 @@ class DenoiserService:
                 return False, "Checkpoint metadata lacks verified splits_train_only=true provenance.", {}
         except Exception as exc:
             return False, f"Failed to parse checkpoint metadata: {exc}", {}
+
+        if self.expected_sha256 is not None:
+            try:
+                actual_sha = _sha256_file(self.checkpoint_path)
+            except OSError as exc:
+                return False, f"Failed to read checkpoint for SHA-256 check: {exc}", {}
+            if not hmac.compare_digest(actual_sha, self.expected_sha256):
+                return (
+                    False,
+                    "Checkpoint SHA-256 verification failed; refusing unverified weights.",
+                    {},
+                )
 
         return True, "Ready", {
             "arch": meta.get("arch"),
