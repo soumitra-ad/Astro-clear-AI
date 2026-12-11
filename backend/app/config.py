@@ -25,13 +25,20 @@ class Settings(BaseSettings):
     checkpoint_path: Path = Path("./checkpoints/tiny_unet_bayer_n2n.pt")
     checkpoint_sha256: str = ""
 
-    # Resource & upload limits
+    # Resource & upload limits (free-tier safeguards)
     max_upload_mb: int = 64
+    max_combined_upload_mb: int = 64
+    max_files_per_job: int = 2
+    max_active_jobs_per_user: int = 1
+    max_daily_jobs_per_user: int = 5
     max_image_width: int = 6144
     max_image_height: int = 6144
+    max_image_pixels: int = 38_000_000
+    max_processing_memory_mb: int = 1536
     max_concurrent_jobs: int = 2
     job_timeout_seconds: int = 120
     job_ttl_seconds: int = 3600
+    uvicorn_workers: int = 1
 
     # API security
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -40,6 +47,10 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def max_combined_upload_bytes(self) -> int:
+        return self.max_combined_upload_mb * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:

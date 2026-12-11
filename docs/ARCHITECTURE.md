@@ -45,29 +45,27 @@ flowchart TD
 
 ### A. API Surface (`/api/v1`)
 - `GET /health`: Service readiness probe (exempt from rate limiting).
-- `GET /api/v1/capabilities`: Reports denoising mode readiness (`off`, `classical_bilateral`, `tiny_unet_n2n`) and Tiny U-Net checkpoint validation status.
-- `POST /api/v1/upload`: Streams `.fits`/`.fit`/`.fts` upload in 1 MiB chunks (`max_upload_mb=64`), verifies magic bytes (`SIMPLE  =`) and header dimensions (`MAX_FITS_HDUS=16`, `<= 6144x6144`), stores read/write-restricted (`0o600`) file under `tmp_jobs/uploads/<upload_id>/input.fits`, and returns `upload_id` + `owner_token`.
-- `POST /api/v1/validate` & `POST /api/v1/validate/{upload_id}`: Runs structural and finiteness validation.
-- `GET /api/v1/metadata/{upload_id}`: Reads FITS telemetry headers and non-mutating sky/star statistics.
-- `POST /api/v1/calibrate` & `POST /api/v1/process`: Enqueue async Level 3 or full Level 3→4→5 jobs (`202 Accepted` + `job_id` + `job_token`).
+- `GET /api/v1/capabilities`: Reports denoising mode readiness (`off`, `classical_bilateral`, `tiny_unet_n2n`), verified/unsupported image formats, and active upload/resource limits.
+- `POST /api/v1/upload` & `POST /api/v1/upload/batch`: Stream FITS (`.fits`/`.fit`/`.fts`) and verified photographic formats (`.tif`/`.tiff`, `.jpg`/`.jpeg`, `.png`) in 1 MiB chunks (`max_upload_mb=64`, `max_combined_upload_mb=64`, `max_files_per_job=2`), check magic bytes and header dimensions/RAM budget before pixel allocation, store `0o600` files under `tmp_jobs/uploads/<upload_id>/input<ext>`, and return `upload_id` + `owner_token`.
+- `POST /api/v1/validate` & `POST /api/v1/validate/{upload_id}`: Runs structural, decompression-bomb, and RAM budget preflight validation.
+- `GET /api/v1/metadata/{upload_id}`: Reads FITS telemetry headers OR photographic EXIF/ICC/bit-depth metadata and non-mutating sky/star statistics.
+- `POST /api/v1/calibrate` & `POST /api/v1/process`: Enforce per-user concurrency (`1` active job) and daily UTC quota (`5` accepted jobs/day), route Pipeline A vs. Pipeline B strictly (`calibrate` rejects photographic captures), and return `202 Accepted` + `job_id` + `job_token`.
 - `GET /api/v1/status/{job_id}`: Reports `queued | running | completed | failed | cancelled`, `progress` (`0–100`), `stage`, `available_artifacts`, and sanitized `error`.
-- `GET /api/v1/compare/{job_id}`: Returns structured `PreservationMetrics` (including shared fixed-aperture flux ratios), `calibration_status`, `reconstructed_regions`, `scientific_limitations`, and `audit_report`.
-- `GET /api/v1/download/{job_id}/{artifact_name}`: Streams allowlisted outputs (`restored.fits`, `calibrated.fits`, `background_model.fits`, `trail_mask.fits`, `audit.json`, `before_preview.png`, `after_preview.png`, `trail_overlay.png`).
+- `GET /api/v1/compare/{job_id}`: Returns structured `PreservationMetrics` (including shared fixed-aperture flux ratios), `pipeline_kind`, `calibration_status` (`FULLY_CALIBRATED` / `PARTIALLY_CALIBRATED` / `UNCALIBRATED` / `NOT_APPLICABLE`), `reconstructed_regions`, `scientific_limitations`, and `audit_report`.
+- `GET /api/v1/download/{job_id}/{artifact_name}`: Streams allowlisted outputs (`restored.fits`, `restored.png`, `restored.tiff`, `calibrated.fits`, `background_model.fits`, `trail_mask.fits`, `audit.json`, `before_preview.png`, `after_preview.png`, `trail_overlay.png`).
 - `DELETE /api/v1/jobs/{job_id}`: Signals cancellation, waits for active worker thread completion (`worker_done`), and purges temporary files.
 
-### B. Processing Pipeline Stages
-1. **Validation & Loading (`app/processing/fits_io.py`, `app/security/validation.py`):** Header-first checks prevent FITS allocation bombs; primary HDU is loaded into linear `float32` without altering original uploads.
-2. **Calibration (`app/processing/calibrator.py`, `compatibility.py`):** Verifies temperature, exposure, gain, offset, instrument, and hot-pixel overlap; avoids double bias subtraction (`Bias` vs `Bias + DarkCurrent`); repairs isolated sensor hot pixels while preserving negative values.
-3. **Background Extraction (`app/processing/background.py`):** Builds a star/nebula exclusion mask on `G1` (`build_star_and_nebula_mask`), fits asymmetric iteratively-reweighted `poly2`/`poly3`/`rbf` models per Bayer channel, and exports `background_model.fits`.
-4. **Trail Detection & Repair (`app/processing/trails.py`):** Detects multi-scale ridges on `2×2`-binned residuals, separates cluster cores via `_extract_dense_cluster_spine()`, merges collinear fragments, and performs `90`-iteration Bayer-plane Jacobi harmonic inpainting strictly inside the binary mask.
-5. **Optional Denoising (`app/services/denoiser_service.py`, `app/ml/infer.py`):** Defaults strictly to `off`. Supports optional `classical_bilateral` or checkpoint-verified `tiny_unet_n2n` (`512×512` tiled CPU inference loaded with `weights_only=True`).
-6. **Quality & Audit (`app/processing/metrics.py`, `pipeline.py`):** Runs `measure_fixed_aperture_series()` on identical baseline centroids before/after processing and records full operation provenance in `audit.json`.
+### B. Dual Processing Pipelines & Ingestion Interface (`app/ingestion/`)
+- **`NormalizedImage` & `PreflightResult` Contract:** Standardizes ingested FITS and photographic buffers cleanly for future Level 13 (Automatic Image Classification) and Level 15 (Adaptive Processing Engine) modules.
+- **Pipeline A (`scientific_fits`):** Unchanged Level 3 `CalibrationEngine` + Level 4 background/trail/harmonic restoration + optional Level 5 denoiser (`off` default), keeping negative signed linear pixels intact without resolution downscaling.
+- **Pipeline B (`photographic`):** Safe Pillow/tifffile decode (preserving 16-bit PNG/TIFF dynamic range), EXIF orientation transposition, embedded ICC sRGB alignment where applicable, background/trail restoration, and natural sRGB/16-bit PNG/TIFF outputs—**never** invoking FITS calibration or RGGB Bayer Tiny U-Net inference.
 
 ---
 
 ## 4. Storage, Concurrency, and State Constraints
 
-- **In-Memory Registries (`JobManager`):** `_uploads` and `_jobs` dictionaries plus `RateLimitMiddleware._hits` live inside Python process memory, synchronized by `threading.Lock` and `asyncio.Semaphore(max_concurrent_jobs=2)`.
+- **In-Memory Registries (`JobManager`):** `_uploads`, `_jobs`, `_daily_job_counts`, plus `RateLimitMiddleware._hits` live inside Python process memory, synchronized by `threading.Lock` and `asyncio.Semaphore(max_concurrent_jobs)`.
+- **Level 12 Resource & Quota Guards:** Default `max_files_per_job=2`, `max_upload_mb=64`, `max_combined_upload_mb=64`, `max_active_jobs_per_user=1`, `max_daily_jobs_per_user=5`, `max_image_pixels=38_000_000`, and `max_processing_memory_mb=1536` protect single-worker deployments from abuse or silent OOM bombs. Note that Render Free (`512 MB` RAM, `0.1` CPU) cannot safely guarantee full-resolution FITS/ML execution without stricter RAM budgets or `>= 2–4 GiB` RAM containers.
 - **Single-Worker Requirement:** Production deployments **must** run `uvicorn --workers 1` with a single instance; multiple processes or multiple autoscaled replicas do not share `_uploads`/`_jobs` or rate-limit counters.
 - **Temporary Isolation & TTL Cleanup:** Uploads and job folders are stored under `ASTROCLEAR_TEMP_DIR` (`0o600` files, path-traversal guarded via `ensure_within_base`) and removed after `ASTROCLEAR_JOB_TTL_SECONDS` (`3600s`) or explicit `DELETE`.
 - **Minimal Evolution Path (Out of MVP Scope):** Scaling beyond 1 instance later would require shared object storage (e.g., S3-compatible bucket) for FITS/outputs and a shared key-value/DB store (e.g., Redis/PostgreSQL) for job metadata, rate limits, and worker queues.

@@ -43,13 +43,18 @@ export function ProcessingControlsPanel({
   const biasFrames = images.filter((i) => i.role === "bias");
   const darkFrames = images.filter((i) => i.role === "dark");
   const flatFrames = images.filter((i) => i.role === "flat");
+  const selectedLight = images.find((i) => i.upload_id === selectedLightId) ?? null;
+  const isPhotographicLight = selectedLight?.pipeline_kind === "photographic";
 
   const tinyUnetInfo = capabilities?.denoise_modes?.tiny_unet_n2n;
-  const tinyUnetAvailable = Boolean(tinyUnetInfo?.available);
-  const tinyUnetDisabledReason = backendOffline
-    ? "Unavailable while backend is offline — checkpoint status cannot be verified."
-    : tinyUnetInfo?.reason ||
-      "Tiny U-Net checkpoint is not available on the backend server.";
+  const tinyUnetAvailable =
+    Boolean(tinyUnetInfo?.available) && !isPhotographicLight;
+  const tinyUnetDisabledReason = isPhotographicLight
+    ? "Disabled for Pipeline B (photographic JPEG/PNG/TIFF) — Tiny U-Net requires linear RGGB Bayer FITS mosaics."
+    : backendOffline
+      ? "Unavailable while backend is offline — checkpoint status cannot be verified."
+      : tinyUnetInfo?.reason ||
+        "Tiny U-Net checkpoint is not available on the backend server.";
 
   const denoiseOptions: {
     id: DenoiseMode;
@@ -92,9 +97,28 @@ export function ProcessingControlsPanel({
           </h2>
         </div>
         <span className="font-mono text-[11px] text-slate-400">
-          {selectedLightId ? "Frame Ready" : "No Light Frame"}
+          {selectedLightId
+            ? isPhotographicLight
+              ? "Pipeline B (Photo)"
+              : "Pipeline A (FITS)"
+            : "No Image Selected"}
         </span>
       </div>
+
+      {isPhotographicLight ? (
+        <div
+          role="note"
+          className="rounded-md border border-violet-400/30 bg-violet-500/10 p-2.5 text-[11px] leading-relaxed text-violet-100"
+        >
+          <p className="font-semibold text-violet-200">
+            Photographic Pipeline Active ({selectedLight?.detected_format})
+          </p>
+          <p className="mt-0.5 text-violet-200/85">
+            FITS bias/dark/flat calibration does not run on photographic captures. Background
+            gradient correction, trail removal, and optional Classical Bilateral remain active.
+          </p>
+        </div>
+      ) : null}
 
       {/* Calibration Controls */}
       <div className="space-y-3 rounded-md border border-border/70 bg-[#090d16] p-3">
@@ -104,11 +128,12 @@ export function ProcessingControlsPanel({
               1. Calibration Engine
             </p>
             <p className="text-[11px] text-slate-400">
-              Bias pedestal, thermal dark compatibility &amp; flat field.
+              Bias pedestal, thermal dark compatibility &amp; flat field (FITS only).
             </p>
           </div>
           <Switch
-            checked={config.enableCalibration}
+            checked={!isPhotographicLight && config.enableCalibration}
+            disabled={isPhotographicLight}
             aria-label="Enable calibration"
             onCheckedChange={(checked) =>
               onChange((prev) => ({ ...prev, enableCalibration: Boolean(checked) }))
@@ -484,11 +509,16 @@ export function ProcessingControlsPanel({
         <Button
           type="button"
           variant="outline"
-          disabled={!selectedLightId || backendOffline || isSubmittingDisabled}
+          disabled={
+            !selectedLightId ||
+            backendOffline ||
+            isSubmittingDisabled ||
+            isPhotographicLight
+          }
           onClick={onSubmitCalibrate}
           className="h-9 w-full border-slate-700 bg-slate-900/60 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
         >
-          Calibrate Only
+          Calibrate Only (FITS)
         </Button>
       </div>
     </aside>

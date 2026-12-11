@@ -11,15 +11,23 @@ import numpy as np
 from astropy.io import fits
 from fastapi import HTTPException, UploadFile, status
 
+from app.ingestion.preflight import (
+    ALLOWED_UPLOAD_EXTENSIONS,
+    FITS_MAGIC_PREFIX,
+    MAX_FITS_HDUS,
+    classify_extension,
+    preflight_validate_image,
+    sanitize_preflight_error,
+    verify_magic_bytes,
+)
+
 ALLOWED_FITS_EXTENSIONS = {".fits", ".fit", ".fts"}
-FITS_MAGIC_PREFIX = b"SIMPLE  ="
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
-MAX_FITS_HDUS = 16
 
 
 def sanitize_error_text(message: str) -> str:
     """Strip internal filesystem directory paths from client-facing error messages."""
-    return re.sub(r"/(?:Users|private|var|tmp|home|opt|srv|app|etc)(?:/[^\s'\";,)]+)+", "<server-path>", message)
+    return sanitize_preflight_error(message)
 
 
 def sanitize_display_filename(filename: str | None) -> str:
@@ -36,11 +44,10 @@ def sanitize_display_filename(filename: str | None) -> str:
     return cleaned[:120]
 
 
-def validate_fits_extension(filename: str | None) -> str:
-    """Ensure client filename uses an allowlisted FITS extension."""
+def validate_upload_extension(filename: str | None) -> str:
+    """Ensure client filename is safe and uses a verified astronomical/photographic extension."""
     if not filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Filename is required.")
-    # Reject explicit traversal, encoded null bytes, or control characters
     if (
         "\x00" in filename
         or "%00" in filename.lower()
@@ -53,11 +60,17 @@ def validate_fits_extension(filename: str | None) -> str:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid characters or path traversal in filename.",
         )
-    ext = Path(filename).suffix.lower()
+    ext, _, _ = classify_extension(filename)
+    return ext
+
+
+def validate_fits_extension(filename: str | None) -> str:
+    """Backward-compatible wrapper strictly requiring FITS extension."""
+    ext = validate_upload_extension(filename)
     if ext not in ALLOWED_FITS_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported file extension {ext!r}; allowed: {sorted(ALLOWED_FITS_EXTENSIONS)}.",
+            detail=f"Unsupported file extension {ext!r}; allowed FITS: {sorted(ALLOWED_FITS_EXTENSIONS)}.",
         )
     return ext
 
@@ -80,8 +93,9 @@ async def stream_validated_upload(
     base_dir: Path,
     max_bytes: int,
 ) -> dict[str, Any]:
-    """Stream an upload in 1 MB chunks, enforcing size limit and FITS magic bytes."""
-    ext = validate_fits_extension(upload_file.filename)
+    """Stream an upload in 1 MB chunks, enforcing size limits and binary format signatures."""
+    ext = validate_upload_extension(upload_file.filename)
+    _, pipeline_kind, expected_format = classify_extension(upload_file.filename or "")
     display_name = sanitize_display_filename(upload_file.filename)
     safe_dest = ensure_within_base(dest_path, base_dir)
     safe_dest.parent.mkdir(parents=True, exist_ok=True)
@@ -102,16 +116,18 @@ async def stream_validated_upload(
                     )
                 if first_chunk:
                     first_chunk = False
-                    if not chunk.startswith(FITS_MAGIC_PREFIX):
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Invalid FITS file content: missing 'SIMPLE  =' FITS primary header signature.",
-                        )
+                    verify_magic_bytes(chunk, ext, expected_format)
                 out_f.write(chunk)
-        if total_bytes < 2880:
+        min_bytes = 2880 if pipeline_kind == "scientific_fits" else 16
+        if total_bytes < min_bytes:
+            detail_msg = (
+                "File is too small to be a valid FITS image (minimum 2880-byte header block)."
+                if pipeline_kind == "scientific_fits"
+                else f"File is empty or truncated to be a valid {expected_format} image."
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="File is too small to be a valid FITS image (minimum 2880-byte header block).",
+                detail=detail_msg,
             )
         # Non-executable permissions
         os.chmod(safe_dest, 0o600)
@@ -124,14 +140,37 @@ async def stream_validated_upload(
             safe_dest.unlink(missing_ok=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to store uploaded FITS file: {sanitize_error_text(str(exc))}",
+            detail=f"Failed to store uploaded file: {sanitize_error_text(str(exc))}",
         ) from exc
 
     return {
         "display_filename": display_name,
         "extension": ext,
+        "pipeline_kind": pipeline_kind,
+        "detected_format": expected_format,
         "size_bytes": total_bytes,
     }
+
+
+def validate_uploaded_image(
+    image_path: Path,
+    *,
+    display_filename: str,
+    max_width: int,
+    max_height: int,
+    max_pixels: int = 38_000_000,
+    max_processing_memory_mb: int = 1536,
+) -> dict[str, Any]:
+    """Unified header-first format, geometry, bomb, and RAM budget preflight validator."""
+    res = preflight_validate_image(
+        image_path,
+        display_filename=display_filename,
+        max_width=max_width,
+        max_height=max_height,
+        max_pixels=max_pixels,
+        max_processing_memory_mb=max_processing_memory_mb,
+    )
+    return res.header_summary
 
 
 def validate_fits_structure(

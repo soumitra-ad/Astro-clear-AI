@@ -27,8 +27,9 @@ Based on official provider documentation checked at release time (`Render`, `Rai
 | **Fly.io** ([docs](https://fly.io/docs/about/pricing/)) | Runs `backend/Dockerfile` as a single Fly Machine (`--workers 1`). | Shared 256 MB VMs are insufficient; requires `2 GB–4 GB` RAM (`~$6/GB/mo` extra RAM). Persistent Volumes (`$0.15/GB/mo`). | Supports single pinned Machine (`auto_stop_machines = false`) so in-memory jobs stay alive. | **Viable alternative** for operators comfortable with `flyctl` Machine & volume configuration. |
 | **Google Cloud Run** ([docs](https://cloud.google.com/run/docs/configuring/memory-limits), [pricing](https://cloud.google.com/run/pricing)) | Runs `backend/Dockerfile` up to `32 GiB` RAM / `8 vCPU`. | Free allowance exists (360k GiB-s, 180k vCPU-s/mo), scale-to-zero by default. | **Caveat:** Ephemeral container filesystem & request-scoped CPU throttling unless `min-instances=1` + `no-cpu-throttling` are enabled; background `asyncio.to_thread` jobs die if an instance scales down or exceeds request timeout. | **Conditional:** Requires `max-instances=1`, `min-instances=1`, `no-cpu-throttling` (CPU always allocated), which increases always-on cost. |
 
-> **Resource Sizing Summary (Observed Level 10.5 Benchmarks on Apple M5 CPU):**
-> Single `3008 × 3008` `.fits` (`17.27 MiB`) processing peaked at `480.01 MiB` traced Python heap (`~277 MiB` isolated Tiny U-Net delta; up to `~1.0–1.5 GiB` transient RSS for single-job OpenCV + PyTorch + Astropy, higher if `max_concurrent_jobs=2` runs concurrently). Provision **at least `2 GiB` RAM (`4 GiB` strongly recommended)** and **`>= 2 GiB` writable temp disk** for `ASTROCLEAR_TEMP_DIR`, keeping `ASTROCLEAR_MAX_CONCURRENT_JOBS=1` on 2 GiB hosts or `2` on 4 GiB+ hosts.
+> **Resource Sizing & Free-Tier Caution (Observed Benchmarks vs. Render Free):**
+> - Official Render Free specs provide **`512 MB` RAM, `0.1 CPU`, 15-minute idle spin-down, and ~1 minute cold starts** ([Render Docs](https://render.com/docs/free)). Meanwhile, Level 10.5 evaluation measured **`480.01 MiB` peak traced Python heap** and **`~5.3 GiB` cumulative process RSS** during repeated `3008 × 3008` benchmarks on Apple M5.
+> - **Level 12 adds initial application limits** (`max_files_per_job=2`, `max_upload_mb=64`, `max_combined_upload_mb=64`, `max_active_jobs_per_user=1`, `max_daily_jobs_per_user=5`, `max_processing_memory_mb=1536`), but these limits **do NOT guarantee Render Free compatibility** for large FITS or PyTorch jobs without risking container OOM kills. For reliable production operation, provision **at least `2 GiB` RAM (`4 GiB` strongly recommended)** and **`>= 2 GiB` writable temp disk**, or lower `ASTROCLEAR_MAX_PROCESSING_MEMORY_MB` strictly to match host RAM.
 
 ---
 
@@ -62,8 +63,15 @@ Configure from [`backend/.env.example`](../backend/.env.example) (placeholders o
 | `ASTROCLEAR_PORT` | `8000` (or platform `$PORT`) | Container start command prefers `${PORT:-8000}`. |
 | `ASTROCLEAR_TEMP_DIR` | `/app/tmp_jobs` | Mount a writable disk here if persistence across deploys is desired. Ephemeral disk wipes in-flight jobs and downloads upon restart! |
 | `ASTROCLEAR_CORS_ORIGINS` | `https://<your-project>.vercel.app` | **Exact** frontend origin(s), comma-separated, no trailing `/`, never `*`. |
-| `ASTROCLEAR_MAX_UPLOAD_MB` | `64` | Defense-in-depth upload cap. |
-| `ASTROCLEAR_MAX_IMAGE_WIDTH` / `HEIGHT` | `6144` | Prevents allocation bombs. |
+| `ASTROCLEAR_MAX_UPLOAD_MB` | `64` | Individual file size cap (MB). |
+| `ASTROCLEAR_MAX_COMBINED_UPLOAD_MB` | `64` | Combined byte limit per job (MB). |
+| `ASTROCLEAR_MAX_FILES_PER_JOB` | `2` | Maximum files accepted per batch/process job. |
+| `ASTROCLEAR_MAX_ACTIVE_JOBS_PER_USER` | `1` | Active (`queued`/`running`) job limit per user. |
+| `ASTROCLEAR_MAX_DAILY_JOBS_PER_USER` | `5` | Accepted jobs per user per UTC day. |
+| `ASTROCLEAR_MAX_IMAGE_WIDTH` / `HEIGHT` | `6144` | Prevents header dimension bombs. |
+| `ASTROCLEAR_MAX_IMAGE_PIXELS` | `38000000` | Pixel ceiling enforced before decoding. |
+| `ASTROCLEAR_MAX_PROCESSING_MEMORY_MB` | `1536` | Estimated full-res working memory rejection ceiling (MB). |
+| `ASTROCLEAR_UVICORN_WORKERS` | `1` | Single worker mandatory for in-memory job/quota state. |
 | `ASTROCLEAR_MAX_CONCURRENT_JOBS` | `1` (2 GiB RAM) or `2` (4+ GiB RAM) | Bounds peak RAM usage. |
 | `ASTROCLEAR_JOB_TIMEOUT_SECONDS` | `120` | Cancels runaway processing threads. |
 | `ASTROCLEAR_JOB_TTL_SECONDS` | `3600` | Purges completed uploads/artifacts after 1 hour. |

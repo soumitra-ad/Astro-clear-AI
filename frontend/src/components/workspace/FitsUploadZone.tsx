@@ -12,7 +12,7 @@ import {
 import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import type { FrameRole, SessionImageRecord } from "@/lib/types";
+import type { BackendLimits, FrameRole, SessionImageRecord } from "@/lib/types";
 
 const ROLES: { value: FrameRole; label: string; hint: string }[] = [
   { value: "light", label: "Light", hint: "Science target frame" },
@@ -29,11 +29,13 @@ export function formatBytes(bytes: number): string {
 
 interface FitsUploadZoneProps {
   backendOffline: boolean;
+  limits?: BackendLimits;
   uploadProgress: number | null;
   uploadingRole: FrameRole | null;
   uploadError: string | null;
   onDismissError: () => void;
   onUploadFile: (file: File, role: FrameRole) => Promise<void>;
+  onUploadFiles?: (files: File[], role: FrameRole) => Promise<void>;
   sessionSlots: {
     light: SessionImageRecord | null;
     bias: SessionImageRecord | null;
@@ -46,11 +48,13 @@ interface FitsUploadZoneProps {
 
 export function FitsUploadZone({
   backendOffline,
+  limits,
   uploadProgress,
   uploadingRole,
   uploadError,
   onDismissError,
   onUploadFile,
+  onUploadFiles,
   sessionSlots,
   onRevalidateUpload,
   onRemoveUpload,
@@ -60,11 +64,21 @@ export function FitsUploadZone({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replaceRoleRef = useRef<FrameRole | null>(null);
 
+  const maxFiles = limits?.max_files_per_job ?? 2;
+  const maxUploadMb = limits?.max_upload_mb ?? 64;
+  const maxCombinedMb = limits?.max_combined_upload_mb ?? 64;
+  const maxDailyJobs = limits?.max_daily_jobs_per_user ?? 5;
+
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const roleToUpload = replaceRoleRef.current ?? selectedRole;
     replaceRoleRef.current = null;
-    void onUploadFile(files[0], roleToUpload);
+    const list = Array.from(files);
+    if (onUploadFiles) {
+      void onUploadFiles(list, roleToUpload);
+    } else {
+      void onUploadFile(list[0], roleToUpload);
+    }
   };
 
   const triggerReplace = (role: FrameRole) => {
@@ -86,13 +100,17 @@ export function FitsUploadZone({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Upload Astronomical Frames
+            Upload Astronomical Images
           </h2>
           <p className="text-xs text-slate-400">
-            Supported: <code className="font-mono text-slate-300">.fits</code>,{" "}
-            <code className="font-mono text-slate-300">.fit</code>,{" "}
-            <code className="font-mono text-slate-300">.fts</code> — Light and
-            optional Bias, Dark, Flat masters share one session token.
+            Verified formats: <code className="font-mono text-slate-300">.fits/.fit/.fts</code>{" "}
+            (Pipeline A), <code className="font-mono text-slate-300">.tif/.tiff</code>,{" "}
+            <code className="font-mono text-slate-300">.jpg/.jpeg</code>,{" "}
+            <code className="font-mono text-slate-300">.png</code> (Pipeline B).
+          </p>
+          <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+            Free-tier limits: max {maxFiles} files/job · {maxUploadMb} MB file / {maxCombinedMb} MB
+            combined · 1 active job · {maxDailyJobs} jobs/UTC day. (HEIC &amp; DNG disabled)
           </p>
         </div>
 
@@ -137,7 +155,8 @@ export function FitsUploadZone({
         <input
           ref={inputRef}
           type="file"
-          accept=".fits,.fit,.fts"
+          multiple
+          accept=".fits,.fit,.fts,.tif,.tiff,.jpg,.jpeg,.png"
           className="sr-only"
           id="fits-file-input"
           onChange={(e) => {
@@ -147,11 +166,11 @@ export function FitsUploadZone({
         />
         <Upload className="mb-2 size-6 text-sky-300" aria-hidden="true" />
         <p className="text-sm font-medium text-slate-200">
-          Drop a{" "}
+          Drop up to {maxFiles}{" "}
           <span className="font-mono text-sky-300 uppercase">
             {selectedRole}
           </span>{" "}
-          FITS frame here, or{" "}
+          images (.fits/.tiff/.jpg/.png) here, or{" "}
           <button
             type="button"
             onClick={() => {
@@ -160,11 +179,11 @@ export function FitsUploadZone({
             }}
             className="text-sky-300 underline underline-offset-4 hover:text-sky-200"
           >
-            browse local file
+            browse local files
           </button>
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          Server validates actual FITS headers, dimensions, and size limits before saving.
+          Preflight inspects binary signatures, dimensions, decompression bombs, and RAM budget before processing.
         </p>
 
         {backendOffline ? (
@@ -240,12 +259,20 @@ export function FitsUploadZone({
                       ({formatBytes(record.size_bytes)})
                     </span>
                   </div>
-                  <Badge
-                    variant="outline"
-                    className="shrink-0 border-sky-400/30 text-sky-300"
-                  >
-                    {roleMeta.label.toUpperCase()}
-                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 border-violet-400/30 font-mono text-[10px] text-violet-300"
+                    >
+                      {record.detected_format}
+                    </Badge>
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 border-sky-400/30 text-sky-300"
+                    >
+                      {roleMeta.label.toUpperCase()}
+                    </Badge>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -253,9 +280,19 @@ export function FitsUploadZone({
                     <span>
                       {record.header_summary.width}×{record.header_summary.height}
                     </span>
+                    <span className="text-slate-500">
+                      ·{" "}
+                      {record.pipeline_kind === "photographic"
+                        ? "Photo"
+                        : "FITS"}
+                    </span>
                     {record.header_summary.bayerpat ? (
                       <span className="text-violet-300">
                         · {record.header_summary.bayerpat}
+                      </span>
+                    ) : record.header_summary.bit_depth ? (
+                      <span className="text-violet-300">
+                        · {record.header_summary.bit_depth}-bit
                       </span>
                     ) : null}
                     {record.header_summary.exptime_s !== null ? (
@@ -263,6 +300,11 @@ export function FitsUploadZone({
                     ) : null}
                     {record.header_summary.ccd_temp_c !== null ? (
                       <span>· {record.header_summary.ccd_temp_c}°C</span>
+                    ) : record.header_summary.icc_profile_present ? (
+                      <span>· ICC</span>
+                    ) : null}
+                    {record.header_summary.orientation_corrected ? (
+                      <span className="text-emerald-300">· EXIF upright</span>
                     ) : null}
                   </div>
 

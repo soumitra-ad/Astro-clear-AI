@@ -16,7 +16,16 @@ class UploadResponse(BaseModel):
     display_filename: str
     role: UploadRole
     size_bytes: int
+    pipeline_kind: Literal["scientific_fits", "photographic"] = "scientific_fits"
+    detected_format: str = "FITS"
+    estimated_processing_ram_mb: float | None = None
     header_summary: dict[str, Any]
+
+
+class BatchUploadResponse(BaseModel):
+    owner_token: str
+    files: list[UploadResponse]
+    combined_size_bytes: int
 
 
 class ValidationResponse(BaseModel):
@@ -30,6 +39,8 @@ class MetadataResponse(BaseModel):
     display_filename: str
     role: UploadRole
     size_bytes: int
+    pipeline_kind: Literal["scientific_fits", "photographic"] = "scientific_fits"
+    detected_format: str = "FITS"
     header_summary: dict[str, Any]
     quick_metrics: dict[str, Any]
 
@@ -47,6 +58,7 @@ class CalibrateRequest(BaseModel):
 
 class ProcessRequest(BaseModel):
     upload_id: str = Field(..., min_length=32, max_length=32)
+    secondary_upload_id: str | None = Field(default=None, min_length=32, max_length=32)
     bias_upload_id: str | None = Field(default=None, min_length=32, max_length=32)
     dark_upload_id: str | None = Field(default=None, min_length=32, max_length=32)
     flat_upload_id: str | None = Field(default=None, min_length=32, max_length=32)

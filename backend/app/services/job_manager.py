@@ -17,6 +17,11 @@ from typing import Any, Literal
 import numpy as np
 
 from app.config import Settings
+from app.ingestion import (
+    ingest_image,
+    run_photographic_restoration,
+    save_photographic_output,
+)
 from app.processing import (
     AstroClearPipeline,
     CalibrationEngine,
@@ -30,13 +35,31 @@ from app.security import (
     ensure_within_base,
     generate_owner_token,
     sanitize_error_text,
-    validate_fits_structure,
+    validate_uploaded_image,
     verify_ownership,
 )
 from app.services.denoiser_service import CheckpointUnavailableError, DenoiseMode, DenoiserService
-from app.services.preview import render_stretched_png, render_trail_overlay_png
+from app.services.preview import (
+    render_photographic_png,
+    render_photographic_trail_overlay_png,
+    render_stretched_png,
+    render_trail_overlay_png,
+)
 
 logger = logging.getLogger("astroclear.jobs")
+
+
+class JobLimitError(RuntimeError):
+    """Raised when upload count, combined bytes, or format compatibility rules are violated."""
+
+    def __init__(self, message: str, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class UserQuotaError(RuntimeError):
+    """Raised when per-user concurrent or daily UTC job quotas are exceeded."""
+
 
 UploadRole = Literal["light", "bias", "dark", "flat"]
 JobKind = Literal["calibrate", "process"]
@@ -44,6 +67,8 @@ JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
 
 ALLOWLISTED_ARTIFACTS = {
     "restored.fits": "application/fits",
+    "restored.png": "image/png",
+    "restored.tiff": "image/tiff",
     "calibrated.fits": "application/fits",
     "background_model.fits": "application/fits",
     "trail_mask.fits": "application/fits",
@@ -63,6 +88,8 @@ class UploadRecord:
     file_path: Path
     size_bytes: int
     created_at: float
+    pipeline_kind: Literal["scientific_fits", "photographic"] = "scientific_fits"
+    detected_format: str = "FITS"
     validation_summary: dict[str, Any] | None = None
 
 
@@ -72,6 +99,8 @@ class JobRecord:
     kind: JobKind
     owner_digest: str
     upload_id: str
+    session_digest: str = ""
+    client_id: str | None = None
     status: JobStatus = "queued"
     progress: int = 0
     stage: str = "queued"
@@ -103,6 +132,7 @@ class JobManager:
         self._lock = threading.Lock()
         self._uploads: dict[str, UploadRecord] = {}
         self._jobs: dict[str, JobRecord] = {}
+        self._daily_job_counts: dict[tuple[str, str], int] = {}
         self._semaphore: asyncio.Semaphore | None = None
         self.denoiser = DenoiserService(
             settings.checkpoint_path,
@@ -140,6 +170,8 @@ class JobManager:
             file_path=ensure_within_base(file_path, self.uploads_dir),
             size_bytes=size_bytes,
             created_at=time.time(),
+            pipeline_kind=validation_summary.get("pipeline_kind", "scientific_fits"),
+            detected_format=validation_summary.get("detected_format", "FITS"),
             validation_summary=validation_summary,
         )
         with self._lock:
@@ -157,24 +189,46 @@ class JobManager:
 
     def get_metadata(self, upload_id: str, token: str | None) -> dict[str, Any]:
         rec = self.get_upload(upload_id, token)
-        summary = validate_fits_structure(
+        summary = validate_uploaded_image(
             rec.file_path,
+            display_filename=rec.display_filename,
             max_width=self.settings.max_image_width,
             max_height=self.settings.max_image_height,
+            max_pixels=self.settings.max_image_pixels,
+            max_processing_memory_mb=self.settings.max_processing_memory_mb,
         )
-        data, _, _ = load_fits(rec.file_path)
-        bayerpat = summary.get("bayerpat") or "RGGB"
-        quick_stars = detect_stars(data, bayerpat=bayerpat) if data.ndim == 2 else None
+        norm = ingest_image(
+            rec.file_path,
+            display_filename=rec.display_filename,
+            max_width=self.settings.max_image_width,
+            max_height=self.settings.max_image_height,
+            max_pixels=self.settings.max_image_pixels,
+            max_processing_memory_mb=self.settings.max_processing_memory_mb,
+        )
+        data = norm.data
+        if norm.pipeline_kind == "scientific_fits":
+            bayerpat = summary.get("bayerpat") or "RGGB"
+            quick_stars = detect_stars(data, bayerpat=bayerpat) if data.ndim == 2 else None
+            sample_slice = data[::2, ::2] if data.ndim == 2 else data[:, ::2, ::2]
+        else:
+            if data.ndim == 2:
+                lum = data
+            else:
+                lum = (0.2126 * data[..., 0] + 0.7152 * data[..., 1] + 0.0722 * data[..., 2]).astype(np.float32)
+            quick_stars = detect_stars(lum, is_bayer=False)
+            sample_slice = lum[::2, ::2]
         return {
             "upload_id": rec.upload_id,
             "display_filename": rec.display_filename,
             "role": rec.role,
             "size_bytes": rec.size_bytes,
+            "pipeline_kind": norm.pipeline_kind,
+            "detected_format": norm.detected_format,
             "header_summary": summary,
             "quick_metrics": {
                 "pixel_min": round(float(np.min(data)), 6),
                 "pixel_max": round(float(np.max(data)), 6),
-                "pixel_median": round(float(np.median(data[::2, ::2] if data.ndim == 2 else data[:, ::2, ::2])), 6),
+                "pixel_median": round(float(np.median(sample_slice)), 6),
                 "bg_noise_hf": quick_stars.bg_noise_hf if quick_stars else None,
                 "star_count_est": quick_stars.star_count if quick_stars else None,
             },
@@ -209,12 +263,62 @@ class JobManager:
         upload_id: str,
         token: str | None,
         params: dict[str, Any],
+        client_id: str | None = None,
     ) -> tuple[JobRecord, str]:
         self.cleanup_expired()
         upload_rec = self.get_upload(upload_id, token)
 
-        # Fail fast if tiny_unet_n2n requested when checkpoint is missing/incompatible
+        # Collect distinct referenced uploads to enforce per-job count & combined byte limits
+        ref_ids: list[str] = [upload_rec.upload_id]
+        for key in ("secondary_upload_id", "bias_upload_id", "dark_upload_id", "flat_upload_id"):
+            val = params.get(key)
+            if val and val not in ref_ids:
+                ref_ids.append(val)
+
+        ref_recs = [upload_rec] + [self.get_upload(uid, token) for uid in ref_ids[1:]]
+        if kind == "process" and len(ref_recs) > self.settings.max_files_per_job:
+            raise JobLimitError(
+                f"Attached {len(ref_recs)} files; maximum {self.settings.max_files_per_job} image "
+                "files per processing job are allowed.",
+                status_code=422,
+            )
+
+        combined_bytes = sum(r.size_bytes for r in ref_recs)
+        if combined_bytes > self.settings.max_combined_upload_bytes:
+            raise JobLimitError(
+                f"Combined upload size ({combined_bytes / (1024 * 1024):.2f} MB) exceeds maximum "
+                f"allowed {self.settings.max_combined_upload_mb} MB per job.",
+                status_code=413,
+            )
+
+        has_cal_masters = any(
+            params.get(k) is not None for k in ("bias_upload_id", "dark_upload_id", "flat_upload_id")
+        ) or bool(params.get("use_default_masters", False))
+
         denoise_mode: DenoiseMode = params.get("denoise_mode", "off")
+        if upload_rec.pipeline_kind == "photographic":
+            if kind == "calibrate" or has_cal_masters:
+                raise JobLimitError(
+                    "FITS calibration (bias/dark/flat) cannot be applied to photographic JPEG/PNG/TIFF images.",
+                    status_code=422,
+                )
+            if denoise_mode == "tiny_unet_n2n":
+                raise JobLimitError(
+                    "Tiny U-Net AI denoising applies strictly to linear RGGB Bayer FITS mosaics, "
+                    "not pre-debayered photographic captures.",
+                    status_code=422,
+                )
+        else:
+            for r in ref_recs[1:]:
+                if r.pipeline_kind != "scientific_fits" and (
+                    r.upload_id in (params.get("bias_upload_id"), params.get("dark_upload_id"), params.get("flat_upload_id"))
+                ):
+                    raise JobLimitError(
+                        "Calibration masters (Bias/Dark/Flat) must be scientific FITS files, not JPEG/PNG/TIFF.",
+                        status_code=422,
+                    )
+
+        # Fail fast if tiny_unet_n2n requested when checkpoint is missing/incompatible
         if kind == "process" and denoise_mode == "tiny_unet_n2n":
             ok, reason, _ = self.denoiser.check_checkpoint()
             if not ok:
@@ -227,6 +331,38 @@ class JobManager:
             flat_upload_id=params.get("flat_upload_id"),
             use_default_masters=bool(params.get("use_default_masters", False)),
         )
+
+        # Enforce free-tier concurrent active job limit (1) and daily UTC accepted job quota (5)
+        utc_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        norm_client = (client_id or "").strip() or None
+        user_keys = [f"tok:{upload_rec.owner_digest}"]
+        if norm_client and norm_client != "testclient":
+            user_keys.append(f"ip:{norm_client}")
+
+        with self._lock:
+            active_for_user = sum(
+                1
+                for j in self._jobs.values()
+                if j.status in ("queued", "running")
+                and (
+                    j.session_digest == upload_rec.owner_digest
+                    or (norm_client and norm_client != "testclient" and j.client_id == norm_client)
+                )
+            )
+            if active_for_user >= self.settings.max_active_jobs_per_user:
+                raise UserQuotaError(
+                    f"Active job limit reached ({self.settings.max_active_jobs_per_user} active job per user). "
+                    "Wait for the active job to finish or cancel it first."
+                )
+            for uk in user_keys:
+                used = self._daily_job_counts.get((utc_day, uk), 0)
+                if used >= self.settings.max_daily_jobs_per_user:
+                    raise UserQuotaError(
+                        f"Daily quota reached ({self.settings.max_daily_jobs_per_user} accepted jobs per UTC day). "
+                        "Try again after 00:00 UTC."
+                    )
+            for uk in user_keys:
+                self._daily_job_counts[(utc_day, uk)] = self._daily_job_counts.get((utc_day, uk), 0) + 1
 
         job_id = uuid.uuid4().hex
         job_token, job_digest = generate_owner_token()
@@ -241,6 +377,8 @@ class JobManager:
             kind=kind,
             owner_digest=job_digest,
             upload_id=upload_rec.upload_id,
+            session_digest=upload_rec.owner_digest,
+            client_id=norm_client,
             work_dir=work_dir,
             output_dir=output_dir,
         )
@@ -248,7 +386,14 @@ class JobManager:
             self._jobs[job_id] = job
 
         job.async_task = asyncio.create_task(
-            self._run_job_async(job, upload_rec.file_path, bias_p, dark_p, flat_p, params)
+            self._run_job_async(
+                job,
+                upload_rec.file_path,
+                bias_p,
+                dark_p,
+                flat_p,
+                {**params, "_display_filename": upload_rec.display_filename},
+            )
         )
         return job, job_token
 
@@ -340,7 +485,134 @@ class JobManager:
                 raise RuntimeError("Job cancelled by user.")
 
         _check_cancel()
-        raw_data, raw_hdr, _ = load_fits(light_path)
+        display_name = str(params.get("_display_filename") or light_path.name)
+        norm_img = ingest_image(
+            light_path,
+            display_filename=display_name,
+            max_width=self.settings.max_image_width,
+            max_height=self.settings.max_image_height,
+            max_pixels=self.settings.max_image_pixels,
+            max_processing_memory_mb=self.settings.max_processing_memory_mb,
+        )
+
+        # Pipeline B: Photographic images (JPEG, PNG, TIFF) — never enter FITS CalibrationEngine
+        if norm_img.pipeline_kind == "photographic":
+            job.progress = 35
+            job.stage = "photographic_restoration"
+            photo_res = run_photographic_restoration(
+                norm_img,
+                enable_background_correction=bool(params.get("enable_background_correction", True)),
+                background_method=str(params.get("background_method", "poly2")),
+                background_target_pedestal=params.get("background_target_pedestal"),
+                enable_trail_detection=bool(params.get("enable_trail_detection", True)),
+                enable_trail_removal=bool(params.get("enable_trail_removal", True)),
+                trail_snr_thresh=float(params.get("trail_snr_thresh", 3.8)),
+                denoise_mode=str(params.get("denoise_mode", "off")),
+            )
+            _check_cancel()
+            job.progress = 80
+            job.stage = "saving_outputs"
+
+            artifacts: dict[str, str] = {}
+            before_png = job.output_dir / "before_preview.png"
+            after_png = job.output_dir / "after_preview.png"
+            render_photographic_png(norm_img.data, before_png)
+            render_photographic_png(photo_res.restored_data, after_png)
+            artifacts["before_preview.png"] = str(before_png)
+            artifacts["after_preview.png"] = str(after_png)
+
+            if photo_res.trail_mask is not None and np.any(photo_res.trail_mask):
+                overlay_png = job.output_dir / "trail_overlay.png"
+                render_photographic_trail_overlay_png(norm_img.data, photo_res.trail_mask, overlay_png)
+                artifacts["trail_overlay.png"] = str(overlay_png)
+
+            out_png = save_photographic_output(
+                photo_res.restored_data,
+                job.output_dir / "restored.png",
+                bit_depth=norm_img.bit_depth,
+            )
+            artifacts["restored.png"] = str(out_png)
+            if (norm_img.bit_depth or 8) >= 16:
+                out_tiff = save_photographic_output(
+                    photo_res.restored_data,
+                    job.output_dir / "restored.tiff",
+                    bit_depth=norm_img.bit_depth,
+                )
+                artifacts["restored.tiff"] = str(out_tiff)
+
+            recon_regions = (
+                list(photo_res.trail_removal.reconstructed_regions)
+                if photo_res.trail_removal is not None
+                else []
+            )
+            recon_pct = (
+                photo_res.trail_removal.reconstructed_pct
+                if photo_res.trail_removal is not None
+                else 0.0
+            )
+            recon_count = (
+                photo_res.trail_removal.reconstructed_pixel_count
+                if photo_res.trail_removal is not None
+                else 0
+            )
+            notice = (
+                f"Harmonic inpainting filled {recon_count} pixels ({recon_pct}%) strictly inside the trail mask; unmasked pixels remain unaltered."
+                if recon_count > 0
+                else "No reconstructed trail regions; all pixels outside masks remain untouched."
+            )
+            limitations = [
+                "Photographic pipeline (Pipeline B): FITS bias/dark/flat calibration does not apply to pre-debayered/non-linear JPEG, PNG, or TIFF captures.",
+            ]
+            if photo_res.denoise_info.get("applied"):
+                limitations.append(
+                    f"Optional photographic denoising ({photo_res.denoise_info.get('mode')}) smooths stochastic noise and may slightly soften faint structures."
+                )
+
+            audit = {
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "job_id": job.job_id,
+                "pipeline_kind": "photographic",
+                "ingestion": norm_img.to_descriptor(),
+                "denoising": photo_res.denoise_info,
+                "trail_removal": {
+                    "trail_detected": bool(photo_res.trail_detection and photo_res.trail_detection.trail_detected),
+                    "reconstructed_pixel_count": recon_count,
+                    "reconstructed_pct": recon_pct,
+                    "reconstructed_regions": recon_regions,
+                    "reconstruction_notice": notice,
+                },
+                "preservation_metrics": photo_res.metrics.to_dict(),
+            }
+            audit_path = job.output_dir / "audit.json"
+            audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
+            artifacts["audit.json"] = str(audit_path)
+
+            job.artifacts = artifacts
+            job.compare_payload = {
+                "job_id": job.job_id,
+                "kind": "process",
+                "pipeline_kind": "photographic",
+                "detected_format": norm_img.detected_format,
+                "calibration_status": "NOT_APPLICABLE",
+                "denoising": photo_res.denoise_info,
+                "metrics": photo_res.metrics.to_dict(),
+                "reconstructed_regions": recon_regions,
+                "reconstruction_notice": notice,
+                "scientific_limitations": limitations,
+                "audit_report": audit,
+                "previews": {
+                    "before": f"/api/v1/download/{job.job_id}/before_preview.png",
+                    "after": f"/api/v1/download/{job.job_id}/after_preview.png",
+                    "trail_overlay": f"/api/v1/download/{job.job_id}/trail_overlay.png"
+                    if "trail_overlay.png" in artifacts
+                    else None,
+                },
+            }
+            return
+
+        # Pipeline A: Scientific linear FITS pipeline (strictly preserved)
+        raw_data = norm_img.data
+        raw_hdr = norm_img.fits_header
         bayerpat = str(raw_hdr.get("BAYERPAT", "RGGB")).strip() or "RGGB"
         is_bayer = raw_data.ndim == 2
 
