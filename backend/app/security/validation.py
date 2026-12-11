@@ -14,6 +14,12 @@ from fastapi import HTTPException, UploadFile, status
 ALLOWED_FITS_EXTENSIONS = {".fits", ".fit", ".fts"}
 FITS_MAGIC_PREFIX = b"SIMPLE  ="
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+MAX_FITS_HDUS = 16
+
+
+def sanitize_error_text(message: str) -> str:
+    """Strip internal filesystem directory paths from client-facing error messages."""
+    return re.sub(r"/(?:Users|private|var|tmp|home|opt|srv|app|etc)(?:/[^\s'\";,)]+)+", "<server-path>", message)
 
 
 def sanitize_display_filename(filename: str | None) -> str:
@@ -118,7 +124,7 @@ async def stream_validated_upload(
             safe_dest.unlink(missing_ok=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to store uploaded FITS file: {exc}",
+            detail=f"Failed to store uploaded FITS file: {sanitize_error_text(str(exc))}",
         ) from exc
 
     return {
@@ -146,11 +152,38 @@ def validate_fits_structure(
         )
 
     try:
-        with fits.open(fits_path, memmap=False) as hdul:
-            if len(hdul) == 0 or hdul[0].data is None:
-                raise ValueError("Primary HDU contains no image pixel data.")
+        with fits.open(fits_path, memmap=False, lazy_load_hdus=True) as hdul:
+            if len(hdul) == 0:
+                raise ValueError("FITS file contains no HDUs.")
+            if len(hdul) > MAX_FITS_HDUS:
+                raise ValueError(f"FITS HDU count ({len(hdul)}) exceeds maximum allowed ({MAX_FITS_HDUS}).")
+
+            primary_hdr = hdul[0].header
+            # Header-first allocation guard: reject oversized/bomb geometries BEFORE Astropy loads pixel buffers
+            naxis = int(primary_hdr.get("NAXIS", 0))
+            if naxis == 0 and len(hdul) > 1:
+                raise ValueError("Compressed or multi-extension empty primary HDUs are not supported.")
+            if naxis not in (2, 3):
+                raise ValueError(f"Unsupported FITS NAXIS={naxis}; expected 2D or 3D primary image.")
+
+            h_width = int(primary_hdr.get("NAXIS1", 0))
+            h_height = int(primary_hdr.get("NAXIS2", 0))
+            h_depth = int(primary_hdr.get("NAXIS3", 1)) if naxis == 3 else 1
+            if (
+                h_width <= 0
+                or h_height <= 0
+                or h_width > max_width
+                or h_height > max_height
+                or h_depth not in (1, 3, 4)
+            ):
+                raise ValueError(
+                    f"Image dimensions {h_width}x{h_height} (depth={h_depth}) exceed allowed limits (<= {max_width}x{max_height})."
+                )
+
             data = hdul[0].data
-            hdr = hdul[0].header
+            if data is None:
+                raise ValueError("Primary HDU contains no image pixel data.")
+            hdr = primary_hdr
             if data.ndim not in (2, 3):
                 raise ValueError(f"Unsupported dimensionality ndim={data.ndim}; expected 2D or 3D image.")
             if data.ndim == 2:
@@ -194,7 +227,7 @@ def validate_fits_structure(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Malformed or unsupported FITS file: {exc}",
+            detail=f"Malformed or unsupported FITS file: {sanitize_error_text(str(exc))}",
         ) from exc
 
     return summary
