@@ -204,11 +204,13 @@ export default function WorkspacePage() {
 
               <FitsUploadZone
                 backendOffline={isBackendOffline}
+                limits={session.capabilities?.limits}
                 uploadProgress={session.uploadProgress}
                 uploadingRole={session.uploadingRole}
                 uploadError={session.uploadError}
                 onDismissError={() => session.setUploadError(null)}
                 onUploadFile={session.handleUploadFile}
+                onUploadFiles={session.handleUploadFiles}
                 sessionSlots={{
                   light: selectedLight,
                   bias: activeBias,
@@ -314,7 +316,7 @@ export default function WorkspacePage() {
                               ? "Expired / Re-upload"
                               : img.validation_state === "revalidating"
                                 ? "Validating…"
-                                : "Valid FITS"}
+                                : `Valid ${img.detected_format}`}
                           </span>
                           <div className="flex items-center gap-2">
                             <Button

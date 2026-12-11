@@ -8,11 +8,13 @@ Status reflects verification within `AstroClearAI/` as of Level 11 preparation. 
 - [x] Separate Git repository initialized in `AstroClearAI/` with baseline and per-level history preserved (`e46f9a4` present in ancestry).
 - [x] Python 3.12 backend pinned with `pyproject.toml` and `uv.lock`; dependencies audited (`uvx pip-audit`: 0 CVEs in Level 9).
 - [x] Next.js 16 + TypeScript + Tailwind CSS v4 + shadcn/ui frontend builds cleanly with `package-lock.json` (`npm audit`: 0 CVEs in Level 9).
-- [x] Heavy FITS processing isolated on FastAPI Python backend; Vercel serves UI/static assets only.
+- [x] Heavy image processing isolated on FastAPI Python backend; Vercel serves UI/static assets only.
+- [x] Universal ingestion verified for `.fits/.fit/.fts` (Pipeline A) and `.tif/.tiff`, `.jpg/.jpeg`, `.png` (Pipeline B) with explicit `415` rejection for unbundled `HEIC/HEIF` and `DNG`.
+- [x] Free-tier limits (`2` files/job, `64 MB` single & combined, `1` active job/user, `5` daily jobs/user) and header-first RAM estimation guard active.
 - [x] `backend/Dockerfile`, `backend/.dockerignore`, `backend/.env.example`, and `backend/scripts/verify_checkpoint.py` created and verified.
 - [x] `frontend/vercel.json` security headers and `NEXT_PUBLIC_API_BASE_URL` production guard verified (never falls back to localhost on remote hosts).
-- [x] Full backend test suite (`pytest`) passes after Level 11 additions.
-- [x] Frontend `tsc --noEmit`, `npm run lint`, and `npm run build` pass after Level 11 additions.
+- [x] Full backend test suite (`51 passed`) passes after Level 12 additions.
+- [x] Frontend `tsc --noEmit`, `npm run lint` (`0` errors, `0` warnings), and `npm run build` pass after Level 12 additions.
 
 ## 2. Scientific Integrity & Evaluation Readiness
 - [x] Scientific processing algorithms, trained weights, photometry logic, and Level 10/10.5 evaluation outputs preserved unmodified.
@@ -23,7 +25,7 @@ Status reflects verification within `AstroClearAI/` as of Level 11 preparation. 
 - [x] `docs/SCIENTIFIC_LIMITATIONS.md` documents photometric attenuation, partial calibration, inpainting bounds, and proxy vs. ground-truth metrics truthfully.
 
 ## 3. Security & Privacy Readiness
-- [x] Streaming 64 MB upload limit, `.fits`/`.fit`/`.fts` allowlist, `SIMPLE  =` signature verification, and header-first `MAX_FITS_HDUS=16` / `6144×6144` allocation guard active.
+- [x] Streaming 64 MB upload limit, `.fits`/`.fit`/`.fts`/`.tif`/`.tiff`/`.jpg`/`.jpeg`/`.png` allowlist, format magic-byte verification, decompression-bomb guard, and header-first RAM estimation active.
 - [x] Path traversal blocked (`validate_resource_id`, `ensure_within_base`), files written `0o600` outside public directories.
 - [x] Per-session `owner_token` and per-job `job_token` hashed with SHA-256 and verified via `hmac.compare_digest` from request headers only.
 - [x] Safe PyTorch deserialization (`weights_only=True`) + `.json` provenance validation + optional `ASTROCLEAR_CHECKPOINT_SHA256` verification.

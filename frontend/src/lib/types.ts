@@ -13,10 +13,13 @@ export type JobStatusValue =
   | "failed"
   | "cancelled";
 
+export type PipelineKind = "scientific_fits" | "photographic";
+
 export type CalibrationStatusValue =
   | "FULLY_CALIBRATED"
   | "PARTIALLY_CALIBRATED"
-  | "UNCALIBRATED";
+  | "UNCALIBRATED"
+  | "NOT_APPLICABLE";
 
 export interface HealthResponse {
   status: string;
@@ -38,21 +41,45 @@ export interface DenoiseModeInfo {
   } | null;
 }
 
+export interface BackendLimits {
+  max_files_per_job: number;
+  max_upload_mb: number;
+  max_combined_upload_mb: number;
+  max_active_jobs_per_user: number;
+  max_daily_jobs_per_user: number;
+  max_image_width: number;
+  max_image_height: number;
+  max_image_pixels: number;
+  max_processing_memory_mb: number;
+  uvicorn_workers: number;
+}
+
 export interface CapabilitiesResponse {
   denoise_modes: {
     off: DenoiseModeInfo;
     classical_bilateral: DenoiseModeInfo;
     tiny_unet_n2n: DenoiseModeInfo;
   };
+  supported_formats?: {
+    scientific_fits: string[];
+    photographic: string[];
+  };
+  unsupported_formats?: Record<string, string>;
+  limits?: BackendLimits;
 }
 
 export interface HeaderSummary {
   valid: boolean;
+  pipeline_kind?: PipelineKind;
+  detected_format?: string;
+  extension?: string;
   width: number;
   height: number;
   channels: number;
   ndim: number;
   bitpix: number;
+  bit_depth?: number | null;
+  color_space?: string;
   bayerpat: string | null;
   instrume: string | null;
   telescop: string | null;
@@ -66,6 +93,11 @@ export interface HeaderSummary {
   ra_deg: number | null;
   dec_deg: number | null;
   imagetyp: string | null;
+  exif_orientation?: number | null;
+  orientation_corrected?: boolean;
+  icc_profile_present?: boolean;
+  icc_profile_name?: string | null;
+  estimated_processing_ram_mb?: number;
 }
 
 export interface UploadResponse {
@@ -74,6 +106,9 @@ export interface UploadResponse {
   display_filename: string;
   role: FrameRole;
   size_bytes: number;
+  pipeline_kind?: PipelineKind;
+  detected_format?: string;
+  estimated_processing_ram_mb?: number | null;
   header_summary: HeaderSummary;
 }
 
@@ -96,6 +131,8 @@ export interface MetadataResponse {
   display_filename: string;
   role: FrameRole;
   size_bytes: number;
+  pipeline_kind?: PipelineKind;
+  detected_format?: string;
   header_summary: HeaderSummary;
   quick_metrics: QuickMetrics;
 }
@@ -197,6 +234,8 @@ export interface TrailRegion {
 export interface CompareResponse {
   job_id: string;
   kind: "calibrate" | "process";
+  pipeline_kind?: PipelineKind;
+  detected_format?: string;
   calibration_status: CalibrationStatusValue | string;
   denoising?: {
     mode: DenoiseMode | string;
@@ -225,6 +264,8 @@ export interface SessionImageRecord {
   display_filename: string;
   role: FrameRole;
   size_bytes: number;
+  pipeline_kind: PipelineKind;
+  detected_format: string;
   header_summary: HeaderSummary;
   quick_metrics?: QuickMetrics;
   validation_state: "valid" | "revalidating" | "expired";

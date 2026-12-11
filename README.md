@@ -18,6 +18,10 @@ AstroClear AI is a full-stack scientific astrophotography processing platform bu
 
 ## Core Features
 
+- **Universal Two-Pipeline Ingestion (`app/ingestion/`):**
+  - **Pipeline A (Scientific Linear FITS):** Supports `.fits`, `.fit`, `.fts` via `Astropy 6.1.7`, preserving original FITS headers, `BAYERPAT` layouts, negative linear pixels, scientific calibration, trail removal, and optional denoising.
+  - **Pipeline B (Photographic Captures):** Supports `.tif`/`.tiff` (including 16-bit RGB/grayscale lossless via `tifffile 2026.11.26` + `Pillow 13.0.0`), `.jpg`/`.jpeg`, and `.png` with EXIF orientation alignment, ICC color profile respect, and strict isolation from FITS `CalibrationEngine`. (`HEIC/HEIF` and `DNG` remain explicitly unsupported with `415` guidance because native `libheif` and `LibRaw` codecs are not bundled in Level 12.)
+- **Free-Tier Resource Protection & Preflight RAM Guard:** Configurable limits (`2` files/job, `64 MB` single & combined upload cap, `1` active job/user, `5` accepted jobs/UTC day/user, single worker `--workers 1`, header-first geometry & pixel/RAM estimation before decoding full arrays, and automatic temp file cleanup).
 - **Scientific FITS Calibration (`CalibrationEngine`):** Validates primary FITS HDUs (`BITPIX`, dimensions, finiteness), preserves raw `BAYERPAT` RGGB layouts and signed linear floats (`clip_negative=False`), detects bias pedestals inside `Master_Dark` to avoid double subtraction, rejects or flags incompatible calibration masters (`EXPTIME`, `CCD-TEMP`, `GAIN`, `OFFSET`, `INSTRUME`, hot-pixel overlap), normalizes `Master_Flat` after bias removal, and repairs isolated hot pixels with full provenance.
 - **Star- & Nebula-Protected Background Extraction:** Builds a shared luminance exclusion mask over compact stars and extended emission on `G1` before fitting per-Bayer-channel iteratively-reweighted least squares sky models (`poly2`, `poly3`, or `rbf`), exporting `background_model.fits` separately.
 - **Satellite & Aircraft Trail Detection + Bayer Repair:** Multi-scale ridge detection (`2×2`-binned SNR boosting), dense globular cluster spine extraction (`_extract_dense_cluster_spine`), collinear segment merging, and `90`-iteration Bayer-subplane Jacobi harmonic inpainting that leaves pixels outside `trail_mask.fits` bit-for-bit identical.
@@ -38,7 +42,7 @@ AstroClear AI is a full-stack scientific astrophotography processing platform bu
 |---|---|
 | **Frontend** | Next.js `16.5.1` (App Router), React `19.3.1`, TypeScript `^5`, Tailwind CSS `4.3.3`, shadcn/ui, Lucide React, Framer Motion |
 | **Backend API** | FastAPI, Uvicorn (`--workers 1`), Pydantic v2 / pydantic-settings |
-| **Scientific Processing** | Python `3.12`, Astropy, ccdproc, NumPy, SciPy, OpenCV (`opencv-python-headless`), scikit-image, Pillow `>=13.0.0` |
+| **Scientific Processing** | Python `3.12`, Astropy, ccdproc, NumPy, SciPy, OpenCV (`opencv-python-headless`), scikit-image, Pillow `>=13.0.0`, `tifffile` |
 | **Optional ML** | PyTorch CPU (`TinyUNetBayer`, `weights_only=True`) |
 | **Package & Test Tooling** | `uv` (`pyproject.toml`, `uv.lock`), `pytest >=9.0.3`, `npm` (`package-lock.json`), ESLint, Docker |
 
@@ -51,10 +55,11 @@ AstroClearAI/
 ├── backend/
 │   ├── app/
 │   │   ├── api/            # FastAPI routes, Pydantic schemas, auth dependencies
+│   │   ├── ingestion/      # Level 12 universal format preflight, photographic loader & Pipeline B
 │   │   ├── ml/             # TinyUNetBayer / NAFNet-lite definitions & safe inference
 │   │   ├── processing/     # Level 3 calibration, Level 4 background/trails, metrics
-│   │   ├── security/       # Token auth, streaming FITS guard, rate limit & headers
-│   │   └── services/       # Async JobManager and DenoiserService
+│   │   ├── security/       # Token auth, streaming FITS/image guard, rate limit & headers
+│   │   └── services/       # Async JobManager (with quotas) and DenoiserService
 │   ├── scripts/            # Dataset verifier, N2N trainer, verify_checkpoint.py
 │   ├── tests/              # Calibration, restoration, ML, security, E2E, deployment tests
 │   ├── Dockerfile          # Single-worker production container (--workers 1)

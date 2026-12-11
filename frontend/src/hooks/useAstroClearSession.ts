@@ -267,88 +267,171 @@ export function useAstroClearSession() {
     return () => window.clearTimeout(timer);
   }, [apiBaseUrl, probeConnection]);
 
-  const handleUploadFile = useCallback(
-    async (file: File, role: FrameRole) => {
+  const handleUploadFiles = useCallback(
+    async (incomingFiles: File[], role: FrameRole) => {
       setUploadError(null);
-      const lower = file.name.toLowerCase();
-      if (
-        !lower.endsWith(".fits") &&
-        !lower.endsWith(".fit") &&
-        !lower.endsWith(".fts")
-      ) {
+      if (incomingFiles.length === 0) return;
+
+      const maxFiles = capabilities?.limits?.max_files_per_job ?? 2;
+      const maxSingleMb = capabilities?.limits?.max_upload_mb ?? 64;
+      const maxCombinedMb = capabilities?.limits?.max_combined_upload_mb ?? 64;
+
+      if (incomingFiles.length > maxFiles) {
         setUploadError(
-          `Unsupported file extension for "${file.name}". Upload a .fits, .fit, or .fts FITS astronomical frame.`,
+          `Received ${incomingFiles.length} files. Maximum ${maxFiles} image files per processing job are allowed.`,
         );
         return;
       }
 
-      setUploadingRole(role);
-      setUploadProgress(0);
-      try {
-        const res = await uploadFitsFile(file, role, {
-          ownerToken,
-          baseUrlOverride: apiBaseUrl,
-          onProgress: (pct) => setUploadProgress(pct),
-        });
-
-        const nextOwnerToken = ownerToken ?? res.owner_token;
-        setOwnerToken(nextOwnerToken);
-
-        let quickMetrics = undefined;
-        let refreshedHeader = res.header_summary;
-        try {
-          const meta = await fetchUploadMetadata(
-            res.upload_id,
-            nextOwnerToken,
-            apiBaseUrl,
-          );
-          quickMetrics = meta.quick_metrics;
-          refreshedHeader = meta.header_summary;
-        } catch {
-          // Keep upload summary even if optional quick telemetry call fails
-        }
-
-        const record: SessionImageRecord = {
-          upload_id: res.upload_id,
-          display_filename: res.display_filename,
-          role: res.role,
-          size_bytes: res.size_bytes,
-          header_summary: refreshedHeader,
-          quick_metrics: quickMetrics,
-          validation_state: refreshedHeader.valid ? "valid" : "expired",
-          uploaded_at: Date.now(),
-        };
-
-        setImages((prev) => [record, ...prev]);
-
-        if (role === "light") {
-          setSelectedLightId(res.upload_id);
-        } else if (role === "bias") {
-          setConfig((prev) => ({ ...prev, biasUploadId: res.upload_id }));
-        } else if (role === "dark") {
-          setConfig((prev) => ({ ...prev, darkUploadId: res.upload_id }));
-        } else if (role === "flat") {
-          setConfig((prev) => ({ ...prev, flatUploadId: res.upload_id }));
-        }
-      } catch (err) {
-        if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+      const supportedExts = [
+        ".fits",
+        ".fit",
+        ".fts",
+        ".tif",
+        ".tiff",
+        ".jpg",
+        ".jpeg",
+        ".png",
+      ];
+      let combinedBytes = 0;
+      for (const file of incomingFiles) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith(".heic") || lower.endsWith(".heif")) {
           setUploadError(
-            "Session ownership token could not be verified or expired on backend. Cleared session token — retry upload to start a fresh session.",
+            `Unsupported format for "${file.name}". HEIC/HEIF requires native codecs not bundled in Level 12; export to PNG, JPEG, 16-bit TIFF, or FITS.`,
           );
-          setOwnerToken(null);
-        } else {
-          const message =
-            err instanceof AstroClearApiError
-              ? err.message
-              : "Upload failed due to an unexpected error.";
-          setUploadError(message);
+          return;
         }
-      } finally {
-        setUploadingRole(null);
-        setUploadProgress(null);
+        if (lower.endsWith(".dng")) {
+          setUploadError(
+            `Unsupported format for "${file.name}". Adobe DNG RAW requires LibRaw not bundled in Level 12; convert to 16-bit TIFF or linear FITS.`,
+          );
+          return;
+        }
+        if (!supportedExts.some((ext) => lower.endsWith(ext))) {
+          setUploadError(
+            `Unsupported file extension for "${file.name}". Allowed formats: .fits, .fit, .fts, .tif, .tiff, .jpg, .jpeg, .png.`,
+          );
+          return;
+        }
+        if (file.size > maxSingleMb * 1024 * 1024) {
+          setUploadError(
+            `File "${file.name}" exceeds the ${maxSingleMb} MB individual file limit.`,
+          );
+          return;
+        }
+        combinedBytes += file.size;
+      }
+
+      if (combinedBytes > maxCombinedMb * 1024 * 1024) {
+        setUploadError(
+          `Combined size (${(combinedBytes / (1024 * 1024)).toFixed(1)} MB) exceeds the ${maxCombinedMb} MB combined job limit.`,
+        );
+        return;
+      }
+
+      let activeOwnerToken = ownerToken;
+      for (let idx = 0; idx < incomingFiles.length; idx += 1) {
+        const file = incomingFiles[idx];
+        const targetRole: FrameRole =
+          idx === 0 ? role : role === "light" ? "dark" : role;
+        setUploadingRole(targetRole);
+        setUploadProgress(0);
+        try {
+          const res = await uploadFitsFile(file, targetRole, {
+            ownerToken: activeOwnerToken,
+            baseUrlOverride: apiBaseUrl,
+            onProgress: (pct) => setUploadProgress(pct),
+          });
+
+          activeOwnerToken = activeOwnerToken ?? res.owner_token;
+          setOwnerToken(activeOwnerToken);
+
+          let quickMetrics = undefined;
+          let refreshedHeader = res.header_summary;
+          try {
+            const meta = await fetchUploadMetadata(
+              res.upload_id,
+              activeOwnerToken,
+              apiBaseUrl,
+            );
+            quickMetrics = meta.quick_metrics;
+            refreshedHeader = meta.header_summary;
+          } catch {
+            // Keep upload summary even if optional quick telemetry call fails
+          }
+
+          const pipelineKind =
+            res.pipeline_kind ?? refreshedHeader.pipeline_kind ?? "scientific_fits";
+          const detectedFormat =
+            res.detected_format ?? refreshedHeader.detected_format ?? "FITS";
+
+          const record: SessionImageRecord = {
+            upload_id: res.upload_id,
+            display_filename: res.display_filename,
+            role: res.role,
+            size_bytes: res.size_bytes,
+            pipeline_kind: pipelineKind,
+            detected_format: detectedFormat,
+            header_summary: refreshedHeader,
+            quick_metrics: quickMetrics,
+            validation_state: refreshedHeader.valid ? "valid" : "expired",
+            uploaded_at: Date.now(),
+          };
+
+          setImages((prev) => [record, ...prev]);
+
+          if (targetRole === "light") {
+            setSelectedLightId(res.upload_id);
+            if (pipelineKind === "photographic") {
+              setConfig((prev) => ({
+                ...prev,
+                enableCalibration: false,
+                useDefaultMasters: false,
+                biasUploadId: null,
+                darkUploadId: null,
+                flatUploadId: null,
+                denoiseMode:
+                  prev.denoiseMode === "tiny_unet_n2n"
+                    ? "off"
+                    : prev.denoiseMode,
+              }));
+            }
+          } else if (targetRole === "bias") {
+            setConfig((prev) => ({ ...prev, biasUploadId: res.upload_id }));
+          } else if (targetRole === "dark") {
+            setConfig((prev) => ({ ...prev, darkUploadId: res.upload_id }));
+          } else if (targetRole === "flat") {
+            setConfig((prev) => ({ ...prev, flatUploadId: res.upload_id }));
+          }
+        } catch (err) {
+          if (err instanceof AstroClearApiError && isTokenOrExpiryStatus(err.status)) {
+            setUploadError(
+              "Session ownership token could not be verified or expired on backend. Cleared session token — retry upload to start a fresh session.",
+            );
+            setOwnerToken(null);
+          } else {
+            const message =
+              err instanceof AstroClearApiError
+                ? err.message
+                : "Upload failed due to an unexpected error.";
+            setUploadError(message);
+          }
+          break;
+        } finally {
+          setUploadingRole(null);
+          setUploadProgress(null);
+        }
       }
     },
-    [apiBaseUrl, ownerToken],
+    [apiBaseUrl, capabilities, ownerToken],
+  );
+
+  const handleUploadFile = useCallback(
+    async (file: File, role: FrameRole) => {
+      await handleUploadFiles([file], role);
+    },
+    [handleUploadFiles],
   );
 
   const revalidateUpload = useCallback(
@@ -585,6 +668,29 @@ export function useAstroClearSession() {
         const selectedImage = images.find(
           (img) => img.upload_id === selectedLightId,
         );
+        const isPhotographic = selectedImage?.pipeline_kind === "photographic";
+
+        if (kind === "calibrate" && isPhotographic) {
+          setJobSubmitError(
+            "FITS calibration applies only to linear FITS/FIT/FTS captures, not photographic JPEG/PNG/TIFF files.",
+          );
+          return;
+        }
+
+        const attachedRefs = [
+          selectedLightId,
+          ...(isPhotographic
+            ? []
+            : [config.biasUploadId, config.darkUploadId, config.flatUploadId]),
+        ].filter((id): id is string => Boolean(id));
+        const uniqueAttached = Array.from(new Set(attachedRefs));
+        const maxFiles = capabilities?.limits?.max_files_per_job ?? 2;
+        if (kind === "process" && uniqueAttached.length > maxFiles) {
+          setJobSubmitError(
+            `Maximum ${maxFiles} image files per processing job (${uniqueAttached.length} selected). Unassign an extra calibration master first.`,
+          );
+          return;
+        }
 
         const created =
           kind === "calibrate"
@@ -605,11 +711,15 @@ export function useAstroClearSession() {
             : await startProcessJob(
                 {
                   upload_id: selectedLightId,
-                  bias_upload_id: config.biasUploadId,
-                  dark_upload_id: config.darkUploadId,
-                  flat_upload_id: config.flatUploadId,
-                  use_default_masters: config.useDefaultMasters,
-                  enable_calibration: config.enableCalibration,
+                  bias_upload_id: isPhotographic ? null : config.biasUploadId,
+                  dark_upload_id: isPhotographic ? null : config.darkUploadId,
+                  flat_upload_id: isPhotographic ? null : config.flatUploadId,
+                  use_default_masters: isPhotographic
+                    ? false
+                    : config.useDefaultMasters,
+                  enable_calibration: isPhotographic
+                    ? false
+                    : config.enableCalibration,
                   strict_calibration: config.strictCalibration,
                   dark_mode: config.darkMode,
                   repair_hot_pixels: config.repairHotPixels,
@@ -672,7 +782,7 @@ export function useAstroClearSession() {
         setIsSubmittingJob(false);
       }
     },
-    [apiBaseUrl, config, images, ownerToken, selectedLightId],
+    [apiBaseUrl, capabilities, config, images, ownerToken, selectedLightId],
   );
 
   const selectJob = useCallback(
@@ -761,6 +871,7 @@ export function useAstroClearSession() {
     uploadError,
     setUploadError,
     handleUploadFile,
+    handleUploadFiles,
     revalidateUpload,
     removeUpload,
     config,

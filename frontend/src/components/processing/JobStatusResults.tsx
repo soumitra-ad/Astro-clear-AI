@@ -18,11 +18,13 @@ import type { JobStatusValue, WorkspaceJobRecord } from "@/lib/types";
 const ARTIFACT_LABELS: Record<string, string> = {
   "calibrated.fits": "Calibrated Linear FITS",
   "restored.fits": "Restored Linear FITS",
+  "restored.png": "Restored Lossless PNG",
+  "restored.tiff": "Restored 16-bit TIFF",
   "background_model.fits": "Sky Background Model FITS",
   "trail_mask.fits": "Binary Trail Mask FITS",
   "audit.json": "Processing Audit Provenance JSON",
-  "before_preview.png": "Original Stretched Preview (PNG)",
-  "after_preview.png": "Processed Stretched Preview (PNG)",
+  "before_preview.png": "Original Preview (PNG)",
+  "after_preview.png": "Processed Preview (PNG)",
   "trail_overlay.png": "Satellite Trail Overlay (PNG)",
 };
 

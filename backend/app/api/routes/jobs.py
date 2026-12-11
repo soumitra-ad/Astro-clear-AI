@@ -4,38 +4,70 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import get_job_manager
+from app.api.deps import get_job_manager, get_settings
 from app.api.schemas import CalibrateRequest, JobStatusResponse, JobSubmittedResponse, ProcessRequest
+from app.config import Settings
+from app.ingestion.preflight import UNSUPPORTED_FORMAT_HINTS
 from app.security import extract_bearer_or_header_token, validate_resource_id
 from app.services.denoiser_service import CheckpointUnavailableError
-from app.services.job_manager import JobManager
+from app.services.job_manager import JobLimitError, JobManager, UserQuotaError
 
 router = APIRouter(prefix="/api/v1", tags=["processing"])
 
 
 @router.get("/capabilities")
-def get_capabilities(jm: JobManager = Depends(get_job_manager)) -> dict[str, Any]:
-    """Report supported denoising modes and whether Tiny U-Net checkpoint is available."""
-    return jm.denoiser.get_capabilities()
+def get_capabilities(
+    jm: JobManager = Depends(get_job_manager),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Report denoising mode readiness, verified formats, and free-tier upload/resource limits."""
+    caps = dict(jm.denoiser.get_capabilities())
+    caps["supported_formats"] = {
+        "scientific_fits": [".fits", ".fit", ".fts"],
+        "photographic": [".tiff", ".tif", ".jpg", ".jpeg", ".png"],
+    }
+    caps["unsupported_formats"] = {
+        "heic_heif": UNSUPPORTED_FORMAT_HINTS[".heic"],
+        "dng": UNSUPPORTED_FORMAT_HINTS[".dng"],
+    }
+    caps["limits"] = {
+        "max_files_per_job": settings.max_files_per_job,
+        "max_upload_mb": settings.max_upload_mb,
+        "max_combined_upload_mb": settings.max_combined_upload_mb,
+        "max_active_jobs_per_user": settings.max_active_jobs_per_user,
+        "max_daily_jobs_per_user": settings.max_daily_jobs_per_user,
+        "max_image_width": settings.max_image_width,
+        "max_image_height": settings.max_image_height,
+        "max_image_pixels": settings.max_image_pixels,
+        "max_processing_memory_mb": settings.max_processing_memory_mb,
+        "uvicorn_workers": settings.uvicorn_workers,
+    }
+    return caps
 
 
 @router.post("/calibrate", response_model=JobSubmittedResponse, status_code=status.HTTP_202_ACCEPTED)
 async def submit_calibration_job(
+    request: Request,
     body: CalibrateRequest,
     token: str | None = Depends(extract_bearer_or_header_token),
     jm: JobManager = Depends(get_job_manager),
 ) -> JobSubmittedResponse:
-    """Submit an asynchronous Level 3 scientific calibration job."""
+    """Submit an asynchronous Level 3 scientific calibration job (FITS only)."""
     uid = validate_resource_id(body.upload_id, "upload_id")
     for extra in (body.bias_upload_id, body.dark_upload_id, body.flat_upload_id):
         if extra is not None:
             validate_resource_id(extra, "calibration_upload_id")
 
+    client_ip = request.client.host if request.client else None
     try:
-        job, job_token = await jm.submit_job("calibrate", uid, token, body.model_dump())
+        job, job_token = await jm.submit_job("calibrate", uid, token, body.model_dump(), client_id=client_ip)
+    except UserQuotaError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except JobLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -50,18 +82,24 @@ async def submit_calibration_job(
 
 @router.post("/process", response_model=JobSubmittedResponse, status_code=status.HTTP_202_ACCEPTED)
 async def submit_process_job(
+    request: Request,
     body: ProcessRequest,
     token: str | None = Depends(extract_bearer_or_header_token),
     jm: JobManager = Depends(get_job_manager),
 ) -> JobSubmittedResponse:
-    """Submit an asynchronous Level 3+4+5 astronomical restoration job."""
+    """Submit an asynchronous scientific FITS or photographic restoration job."""
     uid = validate_resource_id(body.upload_id, "upload_id")
-    for extra in (body.bias_upload_id, body.dark_upload_id, body.flat_upload_id):
+    for extra in (body.secondary_upload_id, body.bias_upload_id, body.dark_upload_id, body.flat_upload_id):
         if extra is not None:
             validate_resource_id(extra, "calibration_upload_id")
 
+    client_ip = request.client.host if request.client else None
     try:
-        job, job_token = await jm.submit_job("process", uid, token, body.model_dump())
+        job, job_token = await jm.submit_job("process", uid, token, body.model_dump(), client_id=client_ip)
+    except UserQuotaError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except JobLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except CheckpointUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except LookupError as exc:
