@@ -29,6 +29,7 @@ from app.processing import (
 from app.security import (
     ensure_within_base,
     generate_owner_token,
+    sanitize_error_text,
     validate_fits_structure,
     verify_ownership,
 )
@@ -297,7 +298,7 @@ class JobManager:
             except Exception as exc:
                 job.status = "failed"
                 job.stage = "failed"
-                job.error = str(exc)
+                job.error = sanitize_error_text(str(exc))
                 logger.warning("job_failed job_id=%s error=%s", job.job_id, exc)
             finally:
                 job.finished_at = time.time()
