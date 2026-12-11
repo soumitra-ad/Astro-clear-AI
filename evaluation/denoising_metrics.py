@@ -34,9 +34,13 @@ class DenoisingEvalRow:
     fixed_stars_before: int
     fixed_stars_after: int
     fixed_new_detections: int
+    unmatched_before_sources: int
+    invalid_measurement_count: int
     fixed_matched_count: int
     fixed_flux_ratio_median: float | None
+    flux_ratio_uncertainty: float | None
     fixed_faint_ratio: float | None
+    fixed_medium_ratio: float | None
     fixed_bright_ratio: float | None
     fixed_p10_ratio: float | None
     fixed_p90_ratio: float | None
@@ -111,9 +115,13 @@ def evaluate_denoiser_on_restored(
             fixed_stars_before=phot.fixed_thresh_star_count_before,
             fixed_stars_after=phot.fixed_thresh_star_count_after,
             fixed_new_detections=phot.fixed_thresh_new_detections,
+            unmatched_before_sources=phot.unmatched_before_sources,
+            invalid_measurement_count=phot.invalid_measurement_count,
             fixed_matched_count=phot.fixed_aperture_matched_count,
             fixed_flux_ratio_median=phot.fixed_aperture_flux_ratio_median,
+            flux_ratio_uncertainty=phot.flux_ratio_uncertainty,
             fixed_faint_ratio=phot.fixed_aperture_faint_ratio,
+            fixed_medium_ratio=phot.fixed_aperture_medium_ratio,
             fixed_bright_ratio=phot.fixed_aperture_bright_ratio,
             fixed_p10_ratio=phot.fixed_aperture_p10_ratio,
             fixed_p90_ratio=phot.fixed_aperture_p90_ratio,

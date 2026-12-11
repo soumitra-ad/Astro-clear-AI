@@ -1,0 +1,67 @@
+2026-12-12 00:06:00,458 INFO Verified dataset split counts: {'train': 560, 'val': 200, 'test': 240}
+2026-12-12 00:06:00,696 INFO Tiny U-Net checkpoint status: ok=True reason=Ready meta={'arch': 'tiny_unet', 'width': 24, 'params': 266044, 'num_train_patches': 336}
+2026-12-12 00:06:00,696 INFO === 1. Calibration Evaluation ===
+2026-12-12 00:06:02,682 INFO Calibrated 2026-06-23_02-58-16__-10.00_60.00s_0000.fits: status=PARTIALLY_CALIBRATED pedestal=bias_pedestal hf=0.000991->0.001004 t=1.395s
+2026-12-12 00:06:04,875 INFO Calibrated 2026-06-24_03-32-54__-10.30_60.00s_0000.fits: status=PARTIALLY_CALIBRATED pedestal=bias_pedestal hf=0.001174->0.001188 t=1.361s
+2026-12-12 00:06:06,858 INFO Calibrated 2026-07-13_03-17-55__-10.20_60.00s_0000.fits: status=PARTIALLY_CALIBRATED pedestal=bias_pedestal hf=0.001174->0.001186 t=1.382s
+2026-12-12 00:06:08,836 INFO Calibrated 2026-07-13_03-35-06__-10.00_60.00s_0017.fits: status=PARTIALLY_CALIBRATED pedestal=bias_pedestal hf=0.001214->0.001221 t=1.375s
+2026-12-12 00:06:10,681 INFO Calibrated 2026-07-03_02-36-55__-10.30_60.00s_0000.fits: status=PARTIALLY_CALIBRATED pedestal=bias_pedestal hf=0.004957->0.005021 t=1.390s
+2026-12-12 00:06:10,681 INFO === 2. Background Gradient Correction Evaluation ===
+2026-12-12 00:06:14,052 INFO BG 2026-06-23_02-58-16__-10.00_60.00s_0000.fits [poly2]: grad_snr 0.13->0.07 uni 0.00008->0.00005 flux=1.0000 ext=1.0000
+2026-12-12 00:06:16,226 INFO BG 2026-06-23_02-58-16__-10.00_60.00s_0000.fits [poly3]: grad_snr 0.13->0.07 uni 0.00008->0.00005 flux=1.0000 ext=1.0000
+2026-12-12 00:06:20,274 INFO BG 2026-06-24_03-32-54__-10.30_60.00s_0000.fits [poly2]: grad_snr 0.26->0.15 uni 0.00013->0.00009 flux=1.0000 ext=1.0009
+2026-12-12 00:06:23,014 INFO BG 2026-06-24_03-32-54__-10.30_60.00s_0000.fits [poly3]: grad_snr 0.26->0.16 uni 0.00013->0.00008 flux=1.0000 ext=1.0009
+2026-12-12 00:06:26,441 INFO BG 2026-07-13_03-17-55__-10.20_60.00s_0000.fits [poly2]: grad_snr 2.33->1.32 uni 0.00165->0.00117 flux=1.0000 ext=0.9986
+2026-12-12 00:06:28,645 INFO BG 2026-07-13_03-17-55__-10.20_60.00s_0000.fits [poly3]: grad_snr 2.33->1.18 uni 0.00165->0.00113 flux=1.0000 ext=0.9979
+2026-12-12 00:06:32,200 INFO BG 2026-07-13_03-35-06__-10.00_60.00s_0017.fits [poly2]: grad_snr 2.21->1.23 uni 0.00168->0.00121 flux=1.0000 ext=0.9993
+2026-12-12 00:06:34,414 INFO BG 2026-07-13_03-35-06__-10.00_60.00s_0017.fits [poly3]: grad_snr 2.21->1.10 uni 0.00168->0.00115 flux=1.0000 ext=0.9995
+2026-12-12 00:06:37,715 INFO BG 2026-07-03_02-36-55__-10.30_60.00s_0000.fits [poly2]: grad_snr 0.74->0.10 uni 0.00145->0.00024 flux=1.0000 ext=0.9993
+2026-12-12 00:06:39,708 INFO BG 2026-07-03_02-36-55__-10.30_60.00s_0000.fits [poly3]: grad_snr 0.74->0.09 uni 0.00145->0.00022 flux=1.0000 ext=0.9993
+2026-12-12 00:06:39,708 INFO === 3. Trail Detection & Removal Evaluation (Synthetic Injection + Real Controls/Proxies) ===
+2026-12-12 00:06:45,350 INFO Synthetic Trail [bright_straight_val_M13]: P=0.5772 R=0.9987 F1=0.7316 IoU=0.5769 PSNR 38.05->50.08
+2026-12-12 00:06:50,862 INFO Synthetic Trail [broken_moderate_val_M13]: P=0.5429 R=0.9993 F1=0.7036 IoU=0.5428 PSNR 42.88->45.01
+2026-12-12 00:06:58,229 INFO Synthetic Trail [faint_straight_test_M31]: P=0.8653 R=0.9844 F1=0.9210 IoU=0.8588 PSNR 49.00->53.99
+2026-12-12 00:07:00,828 INFO Real Trail [clean_control] 2026-06-23_02-58-16__-10.00_60.00s_0000.fits: trails=0 rec_px=0 flux=1.0000
+2026-12-12 00:07:03,419 INFO Real Trail [clean_control] 2026-07-13_22-11-32__-10.10_60.00s_0000.fits: trails=0 rec_px=0 flux=1.0000
+2026-12-12 00:07:06,035 INFO Real Trail [clean_control] 2026-07-13_03-17-55__-10.20_60.00s_0000.fits: trails=0 rec_px=0 flux=1.0000
+2026-12-12 00:07:08,899 INFO Real Trail [clean_control] 2026-07-20_01-41-30__-10.00_60.00s_0000.fits: trails=0 rec_px=0 flux=1.0000
+2026-12-12 00:07:14,324 INFO Real Trail [real_trail_proxy] 2026-06-23_03-29-36__-10.00_60.00s_0031.fits: trails=2 rec_px=73818 flux=1.0000
+2026-12-12 00:07:19,479 INFO Real Trail [real_trail_proxy] 2026-07-13_22-25-41__-10.00_60.00s_0014.fits: trails=2 rec_px=29437 flux=1.0000
+2026-12-12 00:07:24,728 INFO Real Trail [real_trail_proxy] 2026-07-13_03-35-06__-10.00_60.00s_0017.fits: trails=1 rec_px=53941 flux=1.0000
+2026-12-12 00:07:29,789 INFO Real Trail [real_trail_proxy] 2026-07-03_02-36-55__-10.30_60.00s_0000.fits: trails=1 rec_px=14328 flux=1.0000
+2026-12-12 00:07:34,980 INFO Real Trail [real_trail_proxy] 2026-07-13_03-06-21__-10.00_60.00s_0036.fits: trails=1 rec_px=38967 flux=1.0000
+2026-12-12 00:07:34,980 INFO === 4. Denoising Comparison (Val + Held-Out Test + Level 8 Photometry Audit) ===
+2026-12-12 00:07:38,299 INFO Denoise 2026-06-23_02-58-16__-10.00_60.00s_0000.fits [val/off]: bg_hf=0.00100 dyn_stars=1126->1126 (dyn_flux=1.0000) fixed_stars=1126->1126 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:07:39,712 INFO Denoise 2026-06-23_02-58-16__-10.00_60.00s_0000.fits [val/classical_bilateral]: bg_hf=0.00042 dyn_stars=1126->1534 (dyn_flux=1.1730) fixed_stars=1126->1079 (new=9) fixed_flux=0.9892 (faint=0.9817 bright=0.9977) ext=0.9837 t=0.265s
+2026-12-12 00:07:44,204 INFO Denoise 2026-06-23_02-58-16__-10.00_60.00s_0000.fits [val/tiny_unet_n2n]: bg_hf=0.00067 dyn_stars=1126->1587 (dyn_flux=1.1755) fixed_stars=1126->1036 (new=12) fixed_flux=0.9743 (faint=0.9372 bright=0.9885) ext=1.0348 t=3.325s
+2026-12-12 00:07:48,174 INFO Denoise 2026-06-24_03-32-54__-10.30_60.00s_0000.fits [val/off]: bg_hf=0.00119 dyn_stars=4397->4397 (dyn_flux=1.0000) fixed_stars=4397->4397 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:07:50,181 INFO Denoise 2026-06-24_03-32-54__-10.30_60.00s_0000.fits [val/classical_bilateral]: bg_hf=0.00050 dyn_stars=4397->6372 (dyn_flux=1.1357) fixed_stars=4397->4258 (new=9) fixed_flux=0.9896 (faint=0.9811 bright=0.9974) ext=0.9755 t=0.282s
+2026-12-12 00:07:55,147 INFO Denoise 2026-06-24_03-32-54__-10.30_60.00s_0000.fits [val/tiny_unet_n2n]: bg_hf=0.00078 dyn_stars=4397->6472 (dyn_flux=1.1125) fixed_stars=4397->3924 (new=5) fixed_flux=0.9370 (faint=0.8737 bright=0.9835) ext=1.0210 t=3.205s
+2026-12-12 00:07:58,445 INFO Denoise 2026-07-13_22-11-32__-10.10_60.00s_0000.fits [val/off]: bg_hf=0.00126 dyn_stars=301->301 (dyn_flux=1.0000) fixed_stars=301->301 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:07:59,679 INFO Denoise 2026-07-13_22-11-32__-10.10_60.00s_0000.fits [val/classical_bilateral]: bg_hf=0.00052 dyn_stars=301->423 (dyn_flux=1.1441) fixed_stars=301->289 (new=1) fixed_flux=0.9866 (faint=0.9672 bright=0.9998) ext=0.9677 t=0.276s
+2026-12-12 00:08:03,892 INFO Denoise 2026-07-13_22-11-32__-10.10_60.00s_0000.fits [val/tiny_unet_n2n]: bg_hf=0.00082 dyn_stars=301->459 (dyn_flux=1.1531) fixed_stars=301->275 (new=2) fixed_flux=0.9627 (faint=0.8983 bright=0.9889) ext=1.0134 t=3.189s
+2026-12-12 00:08:07,252 INFO Denoise 2026-07-13_03-17-55__-10.20_60.00s_0000.fits [test/off]: bg_hf=0.00119 dyn_stars=1543->1543 (dyn_flux=1.0000) fixed_stars=1543->1543 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:08:08,705 INFO Denoise 2026-07-13_03-17-55__-10.20_60.00s_0000.fits [test/classical_bilateral]: bg_hf=0.00049 dyn_stars=1543->2011 (dyn_flux=1.1547) fixed_stars=1543->1313 (new=33) fixed_flux=0.9866 (faint=0.9765 bright=0.9971) ext=0.9871 t=0.264s
+2026-12-12 00:08:13,252 INFO Denoise 2026-07-13_03-17-55__-10.20_60.00s_0000.fits [test/tiny_unet_n2n]: bg_hf=0.00080 dyn_stars=1543->2721 (dyn_flux=1.0771) fixed_stars=1543->1332 (new=65) fixed_flux=0.9408 (faint=0.9314 bright=0.9740) ext=1.0355 t=3.260s
+2026-12-12 00:08:19,224 INFO Denoise 2026-07-13_03-35-06__-10.00_60.00s_0017.fits [test/off]: bg_hf=0.00121 dyn_stars=1534->1534 (dyn_flux=1.0000) fixed_stars=1534->1534 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:08:21,172 INFO Denoise 2026-07-13_03-35-06__-10.00_60.00s_0017.fits [test/classical_bilateral]: bg_hf=0.00050 dyn_stars=1534->2071 (dyn_flux=1.1617) fixed_stars=1534->1318 (new=35) fixed_flux=0.9856 (faint=0.9952 bright=0.9972) ext=0.9867 t=0.246s
+2026-12-12 00:08:26,291 INFO Denoise 2026-07-13_03-35-06__-10.00_60.00s_0017.fits [test/tiny_unet_n2n]: bg_hf=0.00082 dyn_stars=1534->2742 (dyn_flux=1.0818) fixed_stars=1534->1348 (new=84) fixed_flux=0.9463 (faint=0.9600 bright=0.9768) ext=1.0357 t=3.360s
+2026-12-12 00:08:34,874 INFO Denoise 2026-07-20_01-41-30__-10.00_60.00s_0000.fits [test/off]: bg_hf=0.00099 dyn_stars=3194->3194 (dyn_flux=1.0000) fixed_stars=3194->3194 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:08:36,768 INFO Denoise 2026-07-20_01-41-30__-10.00_60.00s_0000.fits [test/classical_bilateral]: bg_hf=0.00042 dyn_stars=3194->5077 (dyn_flux=1.1894) fixed_stars=3194->3044 (new=16) fixed_flux=0.9863 (faint=0.9785 bright=0.9957) ext=0.9651 t=0.281s
+2026-12-12 00:08:41,799 INFO Denoise 2026-07-20_01-41-30__-10.00_60.00s_0000.fits [test/tiny_unet_n2n]: bg_hf=0.00066 dyn_stars=3194->5076 (dyn_flux=1.1530) fixed_stars=3194->2799 (new=11) fixed_flux=0.9346 (faint=0.8746 bright=0.9826) ext=1.0039 t=3.396s
+2026-12-12 00:08:47,605 INFO Denoise 2026-07-03_02-36-55__-10.30_60.00s_0000.fits [test/off]: bg_hf=0.00501 dyn_stars=89->89 (dyn_flux=1.0000) fixed_stars=89->89 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:08:48,759 INFO Denoise 2026-07-03_02-36-55__-10.30_60.00s_0000.fits [test/classical_bilateral]: bg_hf=0.00209 dyn_stars=89->140 (dyn_flux=1.3925) fixed_stars=89->87 (new=0) fixed_flux=0.9806 (faint=0.9608 bright=1.0007) ext=0.8955 t=0.285s
+2026-12-12 00:08:53,058 INFO Denoise 2026-07-03_02-36-55__-10.30_60.00s_0000.fits [test/tiny_unet_n2n]: bg_hf=0.00311 dyn_stars=89->191 (dyn_flux=1.5336) fixed_stars=89->87 (new=0) fixed_flux=0.9924 (faint=0.9541 bright=1.0102) ext=0.8779 t=3.376s
+2026-12-12 00:09:00,763 INFO Denoise 2026-07-13_02-29-58__-10.30_60.00s_0000.fits [test/off]: bg_hf=0.00108 dyn_stars=642->642 (dyn_flux=1.0000) fixed_stars=642->642 (new=0) fixed_flux=1.0000 (faint=1.0000 bright=1.0000) ext=1.0000 t=0.000s
+2026-12-12 00:09:02,056 INFO Denoise 2026-07-13_02-29-58__-10.30_60.00s_0000.fits [test/classical_bilateral]: bg_hf=0.00045 dyn_stars=642->1271 (dyn_flux=1.1803) fixed_stars=642->592 (new=7) fixed_flux=0.9845 (faint=0.9716 bright=0.9984) ext=0.9624 t=0.283s
+2026-12-12 00:09:06,399 INFO Denoise 2026-07-13_02-29-58__-10.30_60.00s_0000.fits [test/tiny_unet_n2n]: bg_hf=0.00072 dyn_stars=642->1817 (dyn_flux=1.1725) fixed_stars=642->596 (new=14) fixed_flux=0.9712 (faint=0.9334 bright=0.9994) ext=1.0207 t=3.247s
+2026-12-12 00:09:06,425 INFO === 5. Valid Ground-Truth Reference Benchmarks (M33 20-Frame Stack + Synthetic Noise Ref) ===
+2026-12-12 00:10:00,593 INFO M33 Reference [off]: lin_PSNR=40.876 dB lin_SSIM=0.98339 asinh_PSNR=7.085 dB asinh_SSIM=0.00475
+2026-12-12 00:10:01,490 INFO M33 Reference [classical_bilateral]: lin_PSNR=41.317 dB lin_SSIM=0.99210 asinh_PSNR=8.529 dB asinh_SSIM=0.00701
+2026-12-12 00:10:05,324 INFO M33 Reference [tiny_unet_n2n]: lin_PSNR=40.959 dB lin_SSIM=0.99187 asinh_PSNR=8.234 dB asinh_SSIM=0.00591
+2026-12-12 00:10:05,392 INFO Synthetic Reference [off]: lin_PSNR=51.420 dB lin_SSIM=0.99342 asinh_PSNR=12.613 dB asinh_SSIM=0.19380
+2026-12-12 00:10:05,426 INFO Synthetic Reference [classical_bilateral]: lin_PSNR=55.545 dB lin_SSIM=0.99767 asinh_PSNR=14.279 dB asinh_SSIM=0.24269
+2026-12-12 00:10:05,504 INFO Synthetic Reference [tiny_unet_n2n]: lin_PSNR=50.226 dB lin_SSIM=0.99665 asinh_PSNR=13.888 dB asinh_SSIM=0.21816
+2026-12-12 00:10:05,504 INFO === 6. Repeated Stage-by-Stage Performance & Memory Benchmark ===
+2026-12-12 00:10:30,587 INFO Performance (3x repeats on 2026-07-13_03-35-06__-10.00_60.00s_0017.fits): {'frame_name': '2026-07-13_03-35-06__-10.00_60.00s_0017.fits', 'width': 3008, 'height': 3008, 'file_size_mb': 17.27, 'repeats': 3, 'load_fits_median_s': 0.0138, 'calibrate_median_s': 1.4524, 'background_poly2_median_s': 0.7724, 'trail_detect_median_s': 0.1629, 'trail_inpaint_median_s': 2.5295, 'denoise_classical_median_s': 0.247, 'denoise_tiny_unet_median_s': 3.1496, 'total_off_median_s': 4.931, 'total_classical_median_s': 5.178, 'total_tiny_unet_median_s': 8.0806, 'peak_python_heap_mb': 480.01, 'process_max_rss_mb': 5313.89}
+2026-12-12 00:10:30,636 INFO Level 10 evaluation finished cleanly. Failures recorded: 0

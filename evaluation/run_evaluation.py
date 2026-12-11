@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import logging
@@ -127,6 +128,15 @@ def _build_m33_clean_bayer_pair(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="AstroClear AI Level 10/10.5 Evaluation Suite")
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=None,
+        help="Optional output directory override (preserves prior Level 10 results).",
+    )
+    args = parser.parse_args()
+
     cfg = yaml.safe_load((EVAL_DIR / "evaluation_config.yaml").read_text(encoding="utf-8"))
     seed = int(cfg.get("seed", 42))
     np.random.seed(seed)
@@ -134,7 +144,7 @@ def main() -> None:
 
     dataset_root = Path(cfg["dataset_root"])
     checkpoint_path = Path(cfg["checkpoint_path"])
-    results_dir = Path(cfg["results_dir"])
+    results_dir = Path(args.results_dir) if args.results_dir is not None else Path(cfg["results_dir"])
     results_dir.mkdir(parents=True, exist_ok=True)
 
     log_path = results_dir / "evaluation.log"
