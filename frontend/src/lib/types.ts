@@ -109,6 +109,68 @@ export interface CapabilitiesResponse {
     version: string;
     categories: ImageCategory[];
   };
+  quality_analyzer?: {
+    version: string;
+    paths: string[];
+  };
+}
+
+export type MetricSeverity = "good" | "needs_attention" | "poor" | "not_measurable";
+export type ConfidenceLevel = "high" | "medium" | "low" | "unavailable";
+export type AnalysisType = "scientific_fits" | "photographic";
+export type RecommendationPriority = "high" | "medium" | "low" | "info";
+
+export interface QualityMetric {
+  key: string;
+  name: string;
+  applicable: boolean;
+  value: number | string | null;
+  numeric_value: number | null;
+  unit: string;
+  severity: MetricSeverity;
+  thresholds: string;
+  method: string;
+  sample_count: number | null;
+  confidence: ConfidenceLevel;
+  interpretation: string;
+}
+
+export interface HeuristicScoreBreakdown {
+  applicable: boolean;
+  score_0_to_100: number | string;
+  assessment_band: MetricSeverity;
+  formula: string;
+  weights: Record<string, number>;
+  evaluated_metric_keys: string[];
+  missing_metric_keys: string[];
+  disclaimer: string;
+}
+
+export interface QualityRecommendation {
+  id: string;
+  priority: RecommendationPriority;
+  title: string;
+  rationale: string;
+  suggested_action: string;
+}
+
+export interface QualityReport {
+  analysis_id: string;
+  upload_id: string;
+  image_category: string;
+  analysis_type: AnalysisType;
+  overall_assessment: string;
+  heuristic_score: HeuristicScoreBreakdown;
+  metrics: QualityMetric[];
+  warnings: string[];
+  detected_issues: string[];
+  recommendations: QualityRecommendation[];
+  confidence: "high" | "medium" | "low";
+  limitations: string[];
+  analyzer_version: string;
+  created_at: string;
+  runtime_ms: number;
+  memory_estimate_mb: number;
 }
 
 export interface HeaderSummary {
@@ -314,6 +376,9 @@ export interface SessionImageRecord {
   header_summary: HeaderSummary;
   quick_metrics?: QuickMetrics;
   classification?: ClassificationEnvelope;
+  quality_report?: QualityReport | null;
+  quality_loading?: boolean;
+  quality_error?: string | null;
   validation_state: "valid" | "revalidating" | "expired";
   uploaded_at: number;
 }

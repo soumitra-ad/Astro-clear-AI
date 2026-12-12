@@ -12,6 +12,7 @@ from app.api.schemas import CalibrateRequest, JobStatusResponse, JobSubmittedRes
 from app.classification import CLASSIFIER_VERSION, ImageCategory
 from app.config import Settings
 from app.ingestion.preflight import UNSUPPORTED_FORMAT_HINTS
+from app.quality import ANALYZER_VERSION
 from app.security import extract_bearer_or_header_token, validate_resource_id
 from app.services.denoiser_service import CheckpointUnavailableError
 from app.services.job_manager import JobLimitError, JobManager, UserQuotaError
@@ -49,6 +50,10 @@ def get_capabilities(
     caps["classifier"] = {
         "version": CLASSIFIER_VERSION,
         "categories": [cat.value for cat in ImageCategory],
+    }
+    caps["quality_analyzer"] = {
+        "version": ANALYZER_VERSION,
+        "paths": ["scientific_fits", "photographic"],
     }
     return caps
 
