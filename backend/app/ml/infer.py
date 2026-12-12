@@ -8,10 +8,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-import torch
 from scipy import ndimage
 
-from app.ml.models import build_model
 from app.ml.transforms import bayer_to_4ch, ch4_to_bayer, decode_bayer_asinh, encode_bayer_asinh
 from app.processing.bayer import merge_rggb_bayer, split_rggb_bayer
 from app.processing.stars import estimate_background_noise
@@ -82,6 +80,9 @@ class BayerDenoiser:
         width: int | None = None,
         device: str = "cpu",
     ) -> None:
+        import torch
+        from app.ml.models import build_model
+
         ckpt_path = Path(checkpoint_path)
         if not ckpt_path.is_file():
             raise FileNotFoundError(f"Model checkpoint not found: {ckpt_path}")
@@ -94,6 +95,7 @@ class BayerDenoiser:
         self.arch = arch or str(meta.get("arch", "nafnet_lite"))
         self.width = int(width or meta.get("width", 24))
         self.meta = meta
+        self._torch = torch
         self.device = torch.device(device)
 
         self.model = build_model(self.arch, width=self.width).to(self.device)
@@ -102,7 +104,6 @@ class BayerDenoiser:
         self.model.load_state_dict(state)
         self.model.eval()
 
-    @torch.inference_mode()
     def denoise_bayer(
         self,
         img2d: np.ndarray,
@@ -112,6 +113,7 @@ class BayerDenoiser:
         blend_strength: float = 1.0,
     ) -> np.ndarray:
         """Denoise a 2D Bayer mosaic using overlap-tiled inference in linear [0, 1] scale."""
+        torch = self._torch
         if img2d.ndim != 2:
             raise ValueError(f"Expected 2D Bayer mosaic, got shape {img2d.shape}")
 
@@ -119,54 +121,55 @@ class BayerDenoiser:
         z_5ch, trans_meta = encode_bayer_asinh(arr4, bayerpat=bayerpat)
         _, h, w = z_5ch.shape
 
-        # If image fits comfortably in one tile (padded to mult of 8), run single pass
-        if h <= tile_size and w <= tile_size:
-            pad_h = (8 - h % 8) % 8
-            pad_w = (8 - w % 8) % 8
-            inp = np.pad(z_5ch, ((0, 0), (0, pad_h), (0, pad_w)), mode="reflect")
-            t_in = torch.from_numpy(inp[None, ...]).to(self.device)
-            t_out = self.model(t_in).cpu().numpy()[0, :, :h, :w]
-        else:
-            t_out = np.zeros((4, h, w), dtype=np.float32)
-            weight_acc = np.zeros((1, h, w), dtype=np.float32)
-            stride = max(tile_size - overlap, 64)
+        with torch.inference_mode():
+            # If image fits comfortably in one tile (padded to mult of 8), run single pass
+            if h <= tile_size and w <= tile_size:
+                pad_h = (8 - h % 8) % 8
+                pad_w = (8 - w % 8) % 8
+                inp = np.pad(z_5ch, ((0, 0), (0, pad_h), (0, pad_w)), mode="reflect")
+                t_in = torch.from_numpy(inp[None, ...]).to(self.device)
+                t_out = self.model(t_in).cpu().numpy()[0, :, :h, :w]
+            else:
+                t_out = np.zeros((4, h, w), dtype=np.float32)
+                weight_acc = np.zeros((1, h, w), dtype=np.float32)
+                stride = max(tile_size - overlap, 64)
 
-            # Smooth cosine feathering window inside overlap borders
-            wy = np.ones(tile_size, dtype=np.float32)
-            wx = np.ones(tile_size, dtype=np.float32)
-            if overlap > 0:
-                ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(1, overlap + 1, dtype=np.float32) / (overlap + 1)))
-                wy[:overlap] = ramp
-                wy[-overlap:] = ramp[::-1]
-                wx[:overlap] = ramp
-                wx[-overlap:] = ramp[::-1]
-            win = np.outer(wy, wx)[None, :, :].astype(np.float32)
+                # Smooth cosine feathering window inside overlap borders
+                wy = np.ones(tile_size, dtype=np.float32)
+                wx = np.ones(tile_size, dtype=np.float32)
+                if overlap > 0:
+                    ramp = 0.5 * (1.0 - np.cos(np.pi * np.arange(1, overlap + 1, dtype=np.float32) / (overlap + 1)))
+                    wy[:overlap] = ramp
+                    wy[-overlap:] = ramp[::-1]
+                    wx[:overlap] = ramp
+                    wx[-overlap:] = ramp[::-1]
+                win = np.outer(wy, wx)[None, :, :].astype(np.float32)
 
-            ys = list(range(0, max(1, h - tile_size + 1), stride))
-            if ys[-1] + tile_size < h:
-                ys.append(max(0, h - tile_size))
-            xs = list(range(0, max(1, w - tile_size + 1), stride))
-            if xs[-1] + tile_size < w:
-                xs.append(max(0, w - tile_size))
+                ys = list(range(0, max(1, h - tile_size + 1), stride))
+                if ys[-1] + tile_size < h:
+                    ys.append(max(0, h - tile_size))
+                xs = list(range(0, max(1, w - tile_size + 1), stride))
+                if xs[-1] + tile_size < w:
+                    xs.append(max(0, w - tile_size))
 
-            for y0 in ys:
-                y1 = min(y0 + tile_size, h)
-                for x0 in xs:
-                    x1 = min(x0 + tile_size, w)
-                    patch = z_5ch[:, y0:y1, x0:x1]
-                    ph, pw = patch.shape[1], patch.shape[2]
-                    pad_h = (8 - ph % 8) % 8
-                    pad_w = (8 - pw % 8) % 8
-                    if pad_h or pad_w:
-                        patch_p = np.pad(patch, ((0, 0), (0, pad_h), (0, pad_w)), mode="reflect")
-                    else:
-                        patch_p = patch
-                    pred = self.model(torch.from_numpy(patch_p[None, ...]).to(self.device)).cpu().numpy()[0, :, :ph, :pw]
-                    w_slice = win[:, :ph, :pw]
-                    t_out[:, y0:y1, x0:x1] += pred * w_slice
-                    weight_acc[:, y0:y1, x0:x1] += w_slice
+                for y0 in ys:
+                    y1 = min(y0 + tile_size, h)
+                    for x0 in xs:
+                        x1 = min(x0 + tile_size, w)
+                        patch = z_5ch[:, y0:y1, x0:x1]
+                        ph, pw = patch.shape[1], patch.shape[2]
+                        pad_h = (8 - ph % 8) % 8
+                        pad_w = (8 - pw % 8) % 8
+                        if pad_h or pad_w:
+                            patch_p = np.pad(patch, ((0, 0), (0, pad_h), (0, pad_w)), mode="reflect")
+                        else:
+                            patch_p = patch
+                        pred = self.model(torch.from_numpy(patch_p[None, ...]).to(self.device)).cpu().numpy()[0, :, :ph, :pw]
+                        w_slice = win[:, :ph, :pw]
+                        t_out[:, y0:y1, x0:x1] += pred * w_slice
+                        weight_acc[:, y0:y1, x0:x1] += w_slice
 
-            t_out /= np.maximum(weight_acc, 1e-6)
+                t_out /= np.maximum(weight_acc, 1e-6)
 
         lin_out = decode_bayer_asinh(t_out, arr4, trans_meta)
         if 0.0 <= blend_strength < 1.0:

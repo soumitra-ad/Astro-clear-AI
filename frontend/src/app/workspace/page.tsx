@@ -71,6 +71,37 @@ export default function WorkspacePage() {
           id="main-content"
           className="flex-1 overflow-x-hidden p-4 sm:p-6 lg:p-7"
         >
+          {/* Checking / waking banner (Render Free cold start) */}
+          {session.backendState === "checking" ? (
+            <div
+              role="status"
+              className="mb-5 flex items-center gap-2.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-100"
+            >
+              <span className="size-2 animate-pulse rounded-full bg-sky-400" />
+              <p>
+                Connecting to processing backend ({session.apiBaseUrl}). Free-tier instances sleep
+                after 15 minutes of inactivity and may take 30–60s to wake.
+              </p>
+            </div>
+          ) : null}
+
+          {/* Hosted free-tier restrictions banner */}
+          {session.backendState === "online" &&
+          session.capabilities?.hosted_restrictions?.is_free_tier ? (
+            <div
+              role="note"
+              className="mb-5 rounded-lg border border-sky-400/25 bg-sky-500/8 px-4 py-3 text-xs text-slate-200"
+            >
+              <p className="font-semibold text-sky-300">
+                Hosted Free Tier Active (512 MB RAM · Ephemeral Storage)
+              </p>
+              <p className="mt-1 leading-relaxed text-slate-300">
+                {session.capabilities.hosted_restrictions.notice ||
+                  `Uploads capped at ${session.capabilities.limits?.max_upload_mb ?? 5} MB and ${session.capabilities.limits?.max_image_width ?? 1024}×${session.capabilities.limits?.max_image_height ?? 1024} px. Temporary job artifacts are cleared on completion or backend sleep.`}
+              </p>
+            </div>
+          ) : null}
+
           {/* Connection Banner when offline */}
           {isBackendOffline ? (
             <div

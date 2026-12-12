@@ -6,11 +6,12 @@ import hashlib
 import hmac
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from app.ml.infer import BayerDenoiser, classical_bilateral_bayer
+if TYPE_CHECKING:
+    from app.ml.infer import BayerDenoiser
 
 DenoiseMode = Literal["off", "classical_bilateral", "tiny_unet_n2n"]
 
@@ -30,9 +31,16 @@ def _sha256_file(path: Path) -> str:
 class DenoiserService:
     """Manages optional denoising modes without ever silently substituting models."""
 
-    def __init__(self, checkpoint_path: Path, expected_sha256: str | None = None) -> None:
+    def __init__(
+        self,
+        checkpoint_path: Path,
+        expected_sha256: str | None = None,
+        *,
+        allow_ml: bool = True,
+    ) -> None:
         self.checkpoint_path = Path(checkpoint_path)
         self.expected_sha256 = (expected_sha256 or "").strip().lower() or None
+        self.allow_ml = allow_ml
         self._cached_denoiser: BayerDenoiser | None = None
 
     def get_capabilities(self) -> dict[str, Any]:
@@ -49,7 +57,7 @@ class DenoiserService:
                 },
                 "tiny_unet_n2n": {
                     "available": ckpt_ok,
-                    "checkpoint_path": str(self.checkpoint_path),
+                    "checkpoint_path": str(self.checkpoint_path) if self.allow_ml else None,
                     "reason": reason,
                     "model_meta": meta if ckpt_ok else None,
                     "description": "Self-supervised Neighbor2Neighbor residual U-Net in noise-normalized asinh Bayer space.",
@@ -58,6 +66,12 @@ class DenoiserService:
         }
 
     def check_checkpoint(self) -> tuple[bool, str, dict[str, Any]]:
+        if not self.allow_ml:
+            return (
+                False,
+                "Tiny U-Net AI denoising is disabled in the hosted free deployment profile (512 MB RAM limit). Run locally with ASTROCLEAR_DEPLOYMENT_PROFILE=full to enable.",
+                {},
+            )
         if not self.checkpoint_path.is_file():
             return (
                 False,
@@ -114,6 +128,8 @@ class DenoiserService:
             )
 
         if mode == "classical_bilateral":
+            from app.ml.infer import classical_bilateral_bayer
+
             out = classical_bilateral_bayer(img, bayerpat=bayerpat, sigma_mult=1.2)
             return out, {"mode": "classical_bilateral", "applied": True, "sigma_mult": 1.2}
 
@@ -122,6 +138,8 @@ class DenoiserService:
             if not ok:
                 raise CheckpointUnavailableError(reason)
             if self._cached_denoiser is None:
+                from app.ml.infer import BayerDenoiser
+
                 self._cached_denoiser = BayerDenoiser(self.checkpoint_path)
             out = self._cached_denoiser.denoise_bayer(img, bayerpat=bayerpat)
             return out, {

@@ -47,6 +47,12 @@ export function ProcessingControlsPanel({
   const flatFrames = images.filter((i) => i.role === "flat");
   const selectedLight = images.find((i) => i.upload_id === selectedLightId) ?? null;
   const isPhotographicLight = selectedLight?.pipeline_kind === "photographic";
+  const isFreeFitsBlocked = Boolean(
+    capabilities?.hosted_restrictions?.is_free_tier &&
+      !capabilities?.hosted_restrictions?.fits_processing_enabled &&
+      Boolean(selectedLightId) &&
+      !isPhotographicLight,
+  );
 
   const tinyUnetInfo = capabilities?.denoise_modes?.tiny_unet_n2n;
   const tinyUnetAvailable =
@@ -616,10 +622,33 @@ export function ProcessingControlsPanel({
         </div>
       ) : null}
 
+      {isFreeFitsBlocked ? (
+        <div
+          role="note"
+          className="rounded-md border border-amber-400/35 bg-amber-400/10 p-2.5 text-[11px] leading-relaxed text-amber-100"
+        >
+          <p className="font-semibold text-amber-300">
+            Scientific FITS Processing Disabled on Free Tier
+          </p>
+          <p className="mt-0.5 text-amber-100/85">
+            FITS header validation, metadata, classification, and quality inspection remain active.
+            Full FITS calibration and restoration require running locally with{" "}
+            <span className="font-mono">ASTROCLEAR_DEPLOYMENT_PROFILE=full</span>, or upload JPEG/PNG/TIFF
+            (&le;{capabilities?.limits?.max_image_width ?? 1024}&times;
+            {capabilities?.limits?.max_image_height ?? 1024}) for hosted photographic enhancement.
+          </p>
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-2 pt-1">
         <Button
           type="button"
-          disabled={!selectedLightId || backendOffline || isSubmittingDisabled}
+          disabled={
+            !selectedLightId ||
+            backendOffline ||
+            isSubmittingDisabled ||
+            isFreeFitsBlocked
+          }
           onClick={onSubmitProcess}
           className="h-10 w-full bg-sky-400 font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
         >
@@ -633,7 +662,8 @@ export function ProcessingControlsPanel({
             !selectedLightId ||
             backendOffline ||
             isSubmittingDisabled ||
-            isPhotographicLight
+            isPhotographicLight ||
+            isFreeFitsBlocked
           }
           onClick={onSubmitCalibrate}
           className="h-9 w-full border-slate-700 bg-slate-900/60 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"

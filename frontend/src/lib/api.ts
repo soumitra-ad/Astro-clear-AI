@@ -87,32 +87,51 @@ async function parseErrorDetail(response: Response): Promise<string> {
   return `HTTP ${response.status} ${response.statusText || "Request failed"}`.trim();
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 65_000;
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
   baseUrlOverride?: string,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const baseUrl = resolveApiBaseUrl(baseUrlOverride);
   const url = `${baseUrl}${path}`;
+
+  const controller = !init.signal ? new AbortController() : null;
+  const timerId =
+    controller !== null
+      ? globalThis.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
+      signal: init.signal ?? controller?.signal,
       headers: {
         Accept: "application/json",
         ...(init.headers ?? {}),
       },
     });
   } catch (err) {
-    const reason =
-      err instanceof Error ? err.message : "Network request failed";
+    const isAbort = err instanceof DOMException && err.name === "AbortError";
+    const reason = isAbort
+      ? `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+      : err instanceof Error
+        ? err.message
+        : "Network request failed";
+    const hint = baseUrl.startsWith("https://")
+      ? " If hosted on Render Free, the instance may be waking from idle sleep (~30–60s). Wait a moment and retry."
+      : " Start the FastAPI server or verify NEXT_PUBLIC_API_BASE_URL.";
     throw new AstroClearApiError(
-      `Backend unreachable at ${baseUrl}. Start the FastAPI server or verify NEXT_PUBLIC_API_BASE_URL.`,
+      `Backend unreachable at ${baseUrl}.${hint}`,
       0,
       true,
       reason,
     );
+  } finally {
+    if (timerId !== null) globalThis.clearTimeout(timerId);
   }
 
   if (!response.ok) {

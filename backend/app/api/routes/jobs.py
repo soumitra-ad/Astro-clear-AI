@@ -67,6 +67,27 @@ def get_capabilities(
         "default_mode": "conservative",
         "formats": [".jpg", ".jpeg", ".png", ".tiff", ".tif"],
     }
+    caps["deployment_profile"] = settings.deployment_profile
+    caps["hosted_restrictions"] = {
+        "is_free_tier": settings.is_free_profile,
+        "fits_processing_enabled": settings.fits_processing_enabled,
+        "fits_inspection_enabled": True,
+        "photographic_enhancement_enabled": True,
+        "ai_denoising_enabled": settings.ai_denoising_enabled,
+        "ephemeral_storage": settings.is_free_profile,
+        "cold_start_expected": settings.is_free_profile,
+        "cold_start_idle_minutes": 15 if settings.is_free_profile else None,
+        "max_active_jobs": settings.max_active_jobs_per_user,
+        "memory_budget_mb": settings.max_processing_memory_mb,
+        "notice": (
+            "Hosted Free Tier (512 MB RAM, ephemeral storage): Photographic enhancement up to "
+            f"{settings.max_image_width}x{settings.max_image_height} ({settings.max_upload_mb} MB) and "
+            "lightweight FITS header/quality inspection are enabled. Full FITS calibration and PyTorch "
+            "Tiny U-Net require local full mode (ASTROCLEAR_DEPLOYMENT_PROFILE=full)."
+            if settings.is_free_profile
+            else None
+        ),
+    }
     return caps
 
 
