@@ -1,0 +1,131 @@
+{
+  "level": 18,
+  "scientific_fits_validation": {
+    "ground_truth_synthetic": {
+      "metric_type": "GROUND_TRUTH_REFERENCE",
+      "psnr_before_db": 39.987,
+      "psnr_after_db": 47.571,
+      "ssim_before": 0.97151,
+      "ssim_after": 0.98271,
+      "negative_pixels_preserved": true,
+      "star_flux_ratio": 1.0008,
+      "bg_gradient_snr_before": 5.797,
+      "bg_gradient_snr_after": 0.786,
+      "runtime_ms": 120.39,
+      "peak_tracemalloc_mb": 4.0
+    },
+    "permitted_real_fits_proxy": [
+      {
+        "tag": "val_clean",
+        "file": "2026-06-23_02-58-16__-10.00_60.00s_0000.fits",
+        "metric_type": "PROXY_NO_GROUND_TRUTH",
+        "calibration_status": "PARTIALLY_CALIBRATED",
+        "bg_hf_before": 0.001004,
+        "bg_hf_after": 0.001004,
+        "gradient_snr_before": 0.13,
+        "gradient_snr_after": 0.069,
+        "star_flux_ratio": 1.0,
+        "extended_source_flux_ratio": 1.0,
+        "trails_detected": 0,
+        "reconstructed_px": 0,
+        "runtime_ms": 3876.36,
+        "peak_tracemalloc_mb": 513.72,
+        "raw_file_unchanged": true
+      },
+      {
+        "tag": "val_trail",
+        "file": "2026-06-23_03-29-36__-10.00_60.00s_0031.fits",
+        "metric_type": "PROXY_NO_GROUND_TRUTH",
+        "calibration_status": "PARTIALLY_CALIBRATED",
+        "bg_hf_before": 0.000993,
+        "bg_hf_after": 0.000979,
+        "gradient_snr_before": 0.117,
+        "gradient_snr_after": 0.079,
+        "star_flux_ratio": 1.0,
+        "extended_source_flux_ratio": 1.0,
+        "trails_detected": 2,
+        "reconstructed_px": 73818,
+        "runtime_ms": 6486.2,
+        "peak_tracemalloc_mb": 827.17,
+        "raw_file_unchanged": true
+      }
+    ],
+    "default_denoise_mode": "off",
+    "m33_excluded": true
+  },
+  "photographic_validation": {
+    "ground_truth_synthetic": {
+      "metric_type": "GROUND_TRUTH_REFERENCE",
+      "mode": "conservative",
+      "psnr_before_db": 34.902,
+      "psnr_after_db": 34.254,
+      "ssim_before": 0.74098,
+      "ssim_after": 0.75246,
+      "bg_hf_before": 0.018056,
+      "bg_hf_after": 0.017008,
+      "applied_operations": [
+        "noise_reduction",
+        "exposure_adjustment",
+        "contrast_enhancement"
+      ],
+      "skipped_operations": [
+        "background_correction",
+        "color_balance",
+        "sharpening"
+      ]
+    },
+    "format_matrix": [
+      {
+        "file": "night_mobile.jpg",
+        "format": "JPEG",
+        "category": "MOBILE_ASTROPHOTOGRAPHY",
+        "mode": "conservative",
+        "metric_type": "PROXY_FORMAT_INTEGRITY",
+        "dimensions_preserved": true,
+        "alpha_preserved": true,
+        "bg_hf_before": 0.009101,
+        "bg_hf_after": 0.008428,
+        "star_flux_ratio": 1.0245,
+        "applied_count": 3,
+        "skipped_count": 3,
+        "output_validated": true,
+        "runtime_ms": 26.62,
+        "peak_tracemalloc_mb": 7.43
+      },
+      {
+        "file": "nebula_alpha.png",
+        "format": "PNG",
+        "category": "DEEP_SKY",
+        "mode": "balanced",
+        "metric_type": "PROXY_FORMAT_INTEGRITY",
+        "dimensions_preserved": true,
+        "alpha_preserved": true,
+        "bg_hf_before": 0.018201,
+        "bg_hf_after": 0.016033,
+        "star_flux_ratio": 0.9985,
+        "applied_count": 5,
+        "skipped_count": 1,
+        "output_validated": true,
+        "runtime_ms": 155.11,
+        "peak_tracemalloc_mb": 11.98
+      },
+      {
+        "file": "deepsky_16bit.tiff",
+        "format": "TIFF",
+        "category": "PROCESSED_TELESCOPE",
+        "mode": "conservative",
+        "metric_type": "PROXY_FORMAT_INTEGRITY",
+        "dimensions_preserved": true,
+        "alpha_preserved": true,
+        "bg_hf_before": 0.018054,
+        "bg_hf_after": 0.017008,
+        "star_flux_ratio": 1.0224,
+        "applied_count": 3,
+        "skipped_count": 3,
+        "output_validated": true,
+        "runtime_ms": 31.54,
+        "peak_tracemalloc_mb": 7.45
+      }
+    ]
+  }
+}
