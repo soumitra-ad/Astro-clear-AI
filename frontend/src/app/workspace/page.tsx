@@ -20,6 +20,7 @@ import {
   FitsUploadZone,
   formatBytes,
 } from "@/components/workspace/FitsUploadZone";
+import { ImageClassificationCard } from "@/components/workspace/ImageClassificationCard";
 import { FitsComparisonViewer } from "@/components/image-viewer/FitsComparisonViewer";
 import { ProcessingControlsPanel } from "@/components/processing/ProcessingControlsPanel";
 import { JobStatusResults } from "@/components/processing/JobStatusResults";
@@ -220,6 +221,14 @@ export default function WorkspacePage() {
                 onRevalidateUpload={session.revalidateUpload}
                 onRemoveUpload={session.removeUpload}
               />
+
+              {selectedLight?.classification ? (
+                <ImageClassificationCard
+                  image={selectedLight}
+                  backendOffline={isBackendOffline}
+                  onOverrideClassification={session.overrideImageClassification}
+                />
+              ) : null}
 
               <div className="grid items-start gap-5 xl:grid-cols-12">
                 <div className="space-y-5 xl:col-span-8">

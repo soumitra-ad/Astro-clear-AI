@@ -16,6 +16,12 @@ from typing import Any, Literal
 
 import numpy as np
 
+from app.classification import (
+    ImageCategory,
+    UserClassificationOverride,
+    build_classification_envelope,
+    classify_uploaded_image,
+)
 from app.config import Settings
 from app.ingestion import (
     ingest_image,
@@ -91,6 +97,8 @@ class UploadRecord:
     pipeline_kind: Literal["scientific_fits", "photographic"] = "scientific_fits"
     detected_format: str = "FITS"
     validation_summary: dict[str, Any] | None = None
+    auto_classification: dict[str, Any] | None = None
+    user_override: dict[str, Any] | None = None
 
 
 @dataclass
@@ -162,21 +170,75 @@ class JobManager:
             digest = hash_token(token)
         else:
             token, digest = generate_owner_token()
+        safe_file = ensure_within_base(file_path, self.uploads_dir)
+        cls_res = classify_uploaded_image(validation_summary, file_path=safe_file)
         rec = UploadRecord(
             upload_id=upload_id,
             owner_digest=digest,
             display_filename=display_filename,
             role=role,
-            file_path=ensure_within_base(file_path, self.uploads_dir),
+            file_path=safe_file,
             size_bytes=size_bytes,
             created_at=time.time(),
             pipeline_kind=validation_summary.get("pipeline_kind", "scientific_fits"),
             detected_format=validation_summary.get("detected_format", "FITS"),
             validation_summary=validation_summary,
+            auto_classification=cls_res.to_dict(),
         )
         with self._lock:
             self._uploads[upload_id] = rec
         return rec, token
+
+    def classify_upload(
+        self,
+        upload_id: str,
+        token: str | None,
+        *,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        rec = self.get_upload(upload_id, token)
+        if refresh or rec.auto_classification is None:
+            summary = rec.validation_summary or validate_uploaded_image(
+                rec.file_path,
+                display_filename=rec.display_filename,
+                max_width=self.settings.max_image_width,
+                max_height=self.settings.max_image_height,
+                max_pixels=self.settings.max_image_pixels,
+                max_processing_memory_mb=self.settings.max_processing_memory_mb,
+            )
+            cls_res = classify_uploaded_image(summary, file_path=rec.file_path)
+            with self._lock:
+                rec.validation_summary = summary
+                rec.auto_classification = cls_res.to_dict()
+        return build_classification_envelope(
+            rec.auto_classification,
+            rec.user_override,
+            rec.validation_summary,
+        )
+
+    def override_upload_classification(
+        self,
+        upload_id: str,
+        token: str | None,
+        category: ImageCategory,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        rec = self.get_upload(upload_id, token)
+        if rec.auto_classification is None:
+            self.classify_upload(upload_id, token, refresh=True)
+        cleaned_reason = sanitize_error_text(reason.strip())[:240] if reason and reason.strip() else None
+        override = UserClassificationOverride(
+            selected_classification=category,
+            override_reason=cleaned_reason,
+        ).to_dict()
+        with self._lock:
+            rec.user_override = override
+        assert rec.auto_classification is not None
+        return build_classification_envelope(
+            rec.auto_classification,
+            rec.user_override,
+            rec.validation_summary,
+        )
 
     def get_upload(self, upload_id: str, token: str | None) -> UploadRecord:
         self.cleanup_expired()
@@ -225,6 +287,7 @@ class JobManager:
             "pipeline_kind": norm.pipeline_kind,
             "detected_format": norm.detected_format,
             "header_summary": summary,
+            "classification": self.classify_upload(upload_id, token),
             "quick_metrics": {
                 "pixel_min": round(float(np.min(data)), 6),
                 "pixel_max": round(float(np.max(data)), 6),
