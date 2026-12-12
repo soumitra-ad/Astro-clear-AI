@@ -443,9 +443,11 @@ class JobManager:
         else:
             if data.ndim == 2:
                 lum = data
+                rgb_view = np.stack([lum, lum, lum], axis=-1)
             else:
-                lum = (0.2126 * data[..., 0] + 0.7152 * data[..., 1] + 0.0722 * data[..., 2]).astype(np.float32)
-            quick_stars = detect_stars(lum, is_bayer=False)
+                rgb_view = data[..., :3]
+                lum = (0.2126 * rgb_view[..., 0] + 0.7152 * rgb_view[..., 1] + 0.0722 * rgb_view[..., 2]).astype(np.float32)
+            quick_stars = detect_stars(rgb_view)
             sample_slice = lum[::2, ::2]
         return {
             "upload_id": rec.upload_id,
