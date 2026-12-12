@@ -15,6 +15,45 @@ export type JobStatusValue =
 
 export type PipelineKind = "scientific_fits" | "photographic";
 
+export type ImageCategory =
+  | "FITS_TELESCOPE"
+  | "PROCESSED_TELESCOPE"
+  | "MOBILE_ASTROPHOTOGRAPHY"
+  | "MOON_PLANETARY"
+  | "DEEP_SKY"
+  | "UNSUPPORTED_NON_ASTRONOMICAL"
+  | "UNKNOWN_REVIEW_REQUIRED";
+
+export type SuggestedPipeline =
+  | "scientific_fits_pipeline"
+  | "photographic_enhancement_pipeline"
+  | "user_confirmation_required"
+  | "unsupported";
+
+export interface ClassificationSnapshot {
+  classification: ImageCategory;
+  confidence: number;
+  confidence_basis: string;
+  evidence: string[];
+  warnings: string[];
+  requires_user_confirmation: boolean;
+  suggested_pipeline: SuggestedPipeline | string;
+  pipeline_rationale: string;
+  classifier_version: string;
+  visual_cues_used?: Record<string, unknown>;
+}
+
+export interface ClassificationEnvelope extends ClassificationSnapshot {
+  upload_id?: string;
+  overridden: boolean;
+  original_classification: ClassificationSnapshot;
+  user_override: {
+    selected_classification: ImageCategory;
+    override_reason?: string | null;
+    overridden_at_utc?: string;
+  } | null;
+}
+
 export type CalibrationStatusValue =
   | "FULLY_CALIBRATED"
   | "PARTIALLY_CALIBRATED"
@@ -66,6 +105,10 @@ export interface CapabilitiesResponse {
   };
   unsupported_formats?: Record<string, string>;
   limits?: BackendLimits;
+  classifier?: {
+    version: string;
+    categories: ImageCategory[];
+  };
 }
 
 export interface HeaderSummary {
@@ -110,6 +153,7 @@ export interface UploadResponse {
   detected_format?: string;
   estimated_processing_ram_mb?: number | null;
   header_summary: HeaderSummary;
+  classification?: ClassificationEnvelope | null;
 }
 
 export interface ValidateResponse {
@@ -135,6 +179,7 @@ export interface MetadataResponse {
   detected_format?: string;
   header_summary: HeaderSummary;
   quick_metrics: QuickMetrics;
+  classification?: ClassificationEnvelope | null;
 }
 
 export interface CalibrateJobRequest {
@@ -268,6 +313,7 @@ export interface SessionImageRecord {
   detected_format: string;
   header_summary: HeaderSummary;
   quick_metrics?: QuickMetrics;
+  classification?: ClassificationEnvelope;
   validation_state: "valid" | "revalidating" | "expired";
   uploaded_at: number;
 }

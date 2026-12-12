@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import get_job_manager, get_settings
 from app.api.schemas import CalibrateRequest, JobStatusResponse, JobSubmittedResponse, ProcessRequest
+from app.classification import CLASSIFIER_VERSION, ImageCategory
 from app.config import Settings
 from app.ingestion.preflight import UNSUPPORTED_FORMAT_HINTS
 from app.security import extract_bearer_or_header_token, validate_resource_id
@@ -44,6 +45,10 @@ def get_capabilities(
         "max_image_pixels": settings.max_image_pixels,
         "max_processing_memory_mb": settings.max_processing_memory_mb,
         "uvicorn_workers": settings.uvicorn_workers,
+    }
+    caps["classifier"] = {
+        "version": CLASSIFIER_VERSION,
+        "categories": [cat.value for cat in ImageCategory],
     }
     return caps
 

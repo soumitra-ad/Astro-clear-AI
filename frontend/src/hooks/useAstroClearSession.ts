@@ -12,6 +12,7 @@ import {
   fetchJobStatus,
   fetchUploadMetadata,
   getApiBaseUrl,
+  overrideUploadClassification,
   startCalibrationJob,
   startProcessJob,
   uploadFitsFile,
@@ -23,6 +24,7 @@ import type {
   DarkMode,
   DenoiseMode,
   FrameRole,
+  ImageCategory,
   SessionImageRecord,
   WorkspaceJobRecord,
 } from "@/lib/types";
@@ -349,6 +351,7 @@ export function useAstroClearSession() {
 
           let quickMetrics = undefined;
           let refreshedHeader = res.header_summary;
+          let classification = res.classification ?? undefined;
           try {
             const meta = await fetchUploadMetadata(
               res.upload_id,
@@ -357,6 +360,9 @@ export function useAstroClearSession() {
             );
             quickMetrics = meta.quick_metrics;
             refreshedHeader = meta.header_summary;
+            if (meta.classification) {
+              classification = meta.classification;
+            }
           } catch {
             // Keep upload summary even if optional quick telemetry call fails
           }
@@ -375,6 +381,7 @@ export function useAstroClearSession() {
             detected_format: detectedFormat,
             header_summary: refreshedHeader,
             quick_metrics: quickMetrics,
+            classification,
             validation_state: refreshedHeader.valid ? "valid" : "expired",
             uploaded_at: Date.now(),
           };
@@ -847,6 +854,29 @@ export function useAstroClearSession() {
     images.find((i) => i.role === "light") ??
     null;
 
+  const overrideImageClassification = useCallback(
+    async (uploadId: string, category: ImageCategory, reason?: string) => {
+      if (!ownerToken) {
+        throw new Error("Session token unavailable for overriding classification.");
+      }
+      const updated = await overrideUploadClassification(
+        uploadId,
+        category,
+        ownerToken,
+        reason,
+        apiBaseUrl,
+      );
+      setImages((prev) =>
+        prev.map((item) =>
+          item.upload_id === uploadId
+            ? { ...item, classification: updated }
+            : item,
+        ),
+      );
+    },
+    [apiBaseUrl, ownerToken],
+  );
+
   const compatibilityWarnings = useMemo(() => {
     const bias = images.find((i) => i.upload_id === config.biasUploadId) ?? null;
     const dark = images.find((i) => i.upload_id === config.darkUploadId) ?? null;
@@ -872,6 +902,7 @@ export function useAstroClearSession() {
     setUploadError,
     handleUploadFile,
     handleUploadFiles,
+    overrideImageClassification,
     revalidateUpload,
     removeUpload,
     config,

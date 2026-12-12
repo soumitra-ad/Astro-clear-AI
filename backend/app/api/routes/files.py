@@ -8,7 +8,14 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from app.api.deps import get_job_manager, get_settings
-from app.api.schemas import BatchUploadResponse, MetadataResponse, UploadResponse, ValidationResponse
+from app.api.schemas import (
+    BatchUploadResponse,
+    ClassificationOverrideRequest,
+    ClassificationResponse,
+    MetadataResponse,
+    UploadResponse,
+    ValidationResponse,
+)
 from app.config import Settings
 from app.ingestion.preflight import classify_extension
 from app.security import (
@@ -73,6 +80,7 @@ async def upload_image(
         detected_format=summary.get("detected_format", "FITS"),
         estimated_processing_ram_mb=summary.get("estimated_processing_ram_mb"),
         header_summary=summary,
+        classification=jm.classify_upload(rec.upload_id, token),
     )
 
 
@@ -182,6 +190,7 @@ async def upload_image_batch(
                 detected_format=summary.get("detected_format", "FITS"),
                 estimated_processing_ram_mb=summary.get("estimated_processing_ram_mb"),
                 header_summary=summary,
+                classification=jm.classify_upload(rec.upload_id, token),
             )
         )
 
@@ -262,3 +271,41 @@ def get_image_metadata(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return MetadataResponse(**payload)
+
+
+@router.get("/classify/{upload_id}", response_model=ClassificationResponse)
+@router.post("/classify/{upload_id}", response_model=ClassificationResponse)
+def classify_stored_image(
+    upload_id: str,
+    refresh: bool = False,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> ClassificationResponse:
+    """Return automatic Level 13 classification, evidence, and Level 15 pipeline suggestion."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        envelope = jm.classify_upload(uid, token, refresh=refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return ClassificationResponse(upload_id=uid, **envelope)
+
+
+@router.put("/classify/{upload_id}/override", response_model=ClassificationResponse)
+def override_stored_image_classification(
+    upload_id: str,
+    body: ClassificationOverrideRequest,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> ClassificationResponse:
+    """Allow manual category override while preserving original automatic classification."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        envelope = jm.override_upload_classification(
+            uid,
+            token,
+            category=body.classification,
+            reason=body.reason,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return ClassificationResponse(upload_id=uid, **envelope)

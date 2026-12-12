@@ -6,8 +6,31 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.classification import ImageCategory
 from app.services.denoiser_service import DenoiseMode
 from app.services.job_manager import UploadRole
+
+
+class ClassificationOverrideRequest(BaseModel):
+    classification: ImageCategory
+    reason: str | None = Field(default=None, max_length=240)
+
+
+class ClassificationResponse(BaseModel):
+    upload_id: str
+    classification: str
+    confidence: float
+    confidence_basis: str
+    evidence: list[str]
+    warnings: list[str]
+    requires_user_confirmation: bool
+    suggested_pipeline: str
+    pipeline_rationale: str
+    classifier_version: str
+    visual_cues_used: dict[str, Any] = Field(default_factory=dict)
+    overridden: bool = False
+    original_classification: dict[str, Any]
+    user_override: dict[str, Any] | None = None
 
 
 class UploadResponse(BaseModel):
@@ -20,6 +43,7 @@ class UploadResponse(BaseModel):
     detected_format: str = "FITS"
     estimated_processing_ram_mb: float | None = None
     header_summary: dict[str, Any]
+    classification: dict[str, Any] | None = None
 
 
 class BatchUploadResponse(BaseModel):
@@ -43,6 +67,7 @@ class MetadataResponse(BaseModel):
     detected_format: str = "FITS"
     header_summary: dict[str, Any]
     quick_metrics: dict[str, Any]
+    classification: dict[str, Any] | None = None
 
 
 class CalibrateRequest(BaseModel):

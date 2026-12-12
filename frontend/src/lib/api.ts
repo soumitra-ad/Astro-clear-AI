@@ -1,9 +1,11 @@
 import type {
   CalibrateJobRequest,
   CapabilitiesResponse,
+  ClassificationEnvelope,
   CompareResponse,
   FrameRole,
   HealthResponse,
+  ImageCategory,
   JobCreateResponse,
   JobDeleteResponse,
   JobStatusResponse,
@@ -254,6 +256,27 @@ export async function fetchUploadMetadata(
       headers: {
         "X-AstroClear-Token": ownerToken,
       },
+    },
+    baseUrlOverride,
+  );
+}
+
+export async function overrideUploadClassification(
+  uploadId: string,
+  classification: ImageCategory,
+  ownerToken: string,
+  reason?: string,
+  baseUrlOverride?: string,
+): Promise<ClassificationEnvelope> {
+  return requestJson<ClassificationEnvelope>(
+    `/api/v1/classify/${encodeURIComponent(uploadId)}/override`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-AstroClear-Token": ownerToken,
+      },
+      body: JSON.stringify({ classification, reason: reason ?? null }),
     },
     baseUrlOverride,
   );
