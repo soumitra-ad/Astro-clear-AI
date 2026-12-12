@@ -79,7 +79,7 @@ export default function WorkspacePage() {
             >
               <span className="size-2 animate-pulse rounded-full bg-sky-400" />
               <p>
-                Connecting to processing backend ({session.apiBaseUrl}). Free-tier instances sleep
+                Connecting to processing backend{session.apiBaseUrl ? ` (${session.apiBaseUrl})` : ""}. Free-tier instances sleep
                 after 15 minutes of inactivity and may take 30–60s to wake.
               </p>
             </div>
@@ -115,7 +115,8 @@ export default function WorkspacePage() {
                 />
                 <div>
                   <p className="font-semibold">
-                    Processing Backend Offline ({session.apiBaseUrl})
+                    Processing Backend Offline
+                    {session.apiBaseUrl ? ` (${session.apiBaseUrl})` : ""}
                   </p>
                   <p className="mt-0.5 text-amber-200/85">
                     {session.backendMessage} Preview, validation, and job

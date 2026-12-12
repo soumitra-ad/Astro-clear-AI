@@ -188,7 +188,7 @@ export function FitsUploadZone({
 
         {backendOffline ? (
           <p className="mt-2 font-mono text-[11px] text-amber-300">
-            Backend API is currently offline — start FastAPI locally to validate and upload files.
+            Backend API is currently offline — verify NEXT_PUBLIC_API_BASE_URL or connect a FastAPI server in Settings to validate and upload files.
           </p>
         ) : null}
       </div>
