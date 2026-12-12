@@ -27,8 +27,10 @@ import type {
   CapabilitiesResponse,
   DarkMode,
   DenoiseMode,
+  EnhancementMode,
   FrameRole,
   ImageCategory,
+  PhotographicCustomParams,
   PipelineKind,
   SessionImageRecord,
   WorkspaceJobRecord,
@@ -49,6 +51,8 @@ export interface ProcessingConfigState {
   enableTrailRemoval: boolean;
   trailSnrThresh: number;
   denoiseMode: DenoiseMode;
+  photographicMode: EnhancementMode;
+  photographicParams: PhotographicCustomParams;
 }
 
 export interface PreviewObjectUrls {
@@ -56,6 +60,21 @@ export interface PreviewObjectUrls {
   after: string | null;
   trailOverlay: string | null;
 }
+
+const DEFAULT_PHOTO_PARAMS: PhotographicCustomParams = {
+  noise_reduction: true,
+  noise_strength: 0.35,
+  background_correction: true,
+  background_strength: 0.45,
+  exposure_adjustment: true,
+  exposure_strength: 0.30,
+  color_balance: true,
+  color_strength: 0.30,
+  contrast_enhancement: true,
+  contrast_strength: 0.25,
+  sharpening: false,
+  sharpen_strength: 0.18,
+};
 
 const DEFAULT_CONFIG: ProcessingConfigState = {
   enableCalibration: true,
@@ -72,6 +91,8 @@ const DEFAULT_CONFIG: ProcessingConfigState = {
   enableTrailRemoval: true,
   trailSnrThresh: 3.8,
   denoiseMode: "off", // Optional AI denoising defaults strictly to OFF
+  photographicMode: "conservative",
+  photographicParams: { ...DEFAULT_PHOTO_PARAMS },
 };
 
 const POLL_INTERVAL_MS = 1500;
@@ -802,6 +823,11 @@ export function useAstroClearSession() {
                   trail_snr_thresh: config.trailSnrThresh,
                   denoise_mode: config.denoiseMode,
                   enforce_adaptive_confirmation: Boolean(selectedImage?.adaptive_decision),
+                  photographic_mode: isPhotographic ? config.photographicMode : "conservative",
+                  photographic_params:
+                    isPhotographic && config.photographicMode === "custom"
+                      ? config.photographicParams
+                      : null,
                 },
                 ownerToken,
                 apiBaseUrl,

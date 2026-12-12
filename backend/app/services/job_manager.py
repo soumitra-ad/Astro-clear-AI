@@ -35,6 +35,13 @@ from app.ingestion import (
     run_photographic_restoration,
     save_photographic_output,
 )
+from app.photographic import (
+    PHOTO_ENGINE_VERSION,
+    EnhancementMode,
+    PhotographicCustomParams,
+    enhance_photographic_image,
+    save_and_validate_photographic_artifact,
+)
 from app.processing import (
     AstroClearPipeline,
     CalibrationEngine,
@@ -83,6 +90,7 @@ ALLOWLISTED_ARTIFACTS = {
     "restored.fits": "application/fits",
     "restored.png": "image/png",
     "restored.tiff": "image/tiff",
+    "restored.jpg": "image/jpeg",
     "calibrated.fits": "application/fits",
     "background_model.fits": "application/fits",
     "trail_mask.fits": "application/fits",
@@ -643,7 +651,13 @@ class JobManager:
                 bias_p,
                 dark_p,
                 flat_p,
-                {**params, "_display_filename": upload_rec.display_filename},
+                {
+                    **params,
+                    "_display_filename": upload_rec.display_filename,
+                    "_effective_category": effective_cat or "UNKNOWN_REVIEW_REQUIRED",
+                    "_quality_report": upload_rec.quality_report,
+                    "_adaptive_decision": upload_rec.adaptive_decision,
+                },
             )
         )
         return job, job_token
@@ -748,105 +762,154 @@ class JobManager:
 
         # Pipeline B: Photographic images (JPEG, PNG, TIFF) — never enter FITS CalibrationEngine
         if norm_img.pipeline_kind == "photographic":
-            job.progress = 35
-            job.stage = "photographic_restoration"
-            photo_res = run_photographic_restoration(
+            job.progress = 30
+            job.stage = "photographic_enhancement"
+            photo_mode: EnhancementMode = params.get("photographic_mode", "conservative")
+            raw_custom = params.get("photographic_params")
+            custom_obj = (
+                PhotographicCustomParams(**raw_custom)
+                if isinstance(raw_custom, dict)
+                else raw_custom
+            )
+            eff_cat = str(params.get("_effective_category") or "UNKNOWN_REVIEW_REQUIRED")
+            q_rep = params.get("_quality_report")
+            ad_dec = params.get("_adaptive_decision")
+
+            enh_res = enhance_photographic_image(
                 norm_img,
-                enable_background_correction=bool(params.get("enable_background_correction", True)),
-                background_method=str(params.get("background_method", "poly2")),
-                background_target_pedestal=params.get("background_target_pedestal"),
-                enable_trail_detection=bool(params.get("enable_trail_detection", True)),
-                enable_trail_removal=bool(params.get("enable_trail_removal", True)),
+                source_path=light_path,
+                mode=photo_mode,
+                custom_params=custom_obj,
+                image_category=eff_cat,
+                quality_report=q_rep,
+                adaptive_decision=ad_dec,
+                enable_trail_detection=bool(params.get("enable_trail_detection", False)),
+                enable_trail_removal=bool(params.get("enable_trail_removal", False)),
                 trail_snr_thresh=float(params.get("trail_snr_thresh", 3.8)),
-                denoise_mode=str(params.get("denoise_mode", "off")),
+                cancel_check=_check_cancel,
             )
             _check_cancel()
-            job.progress = 80
+            job.progress = 75
             job.stage = "saving_outputs"
 
             artifacts: dict[str, str] = {}
             before_png = job.output_dir / "before_preview.png"
             after_png = job.output_dir / "after_preview.png"
             render_photographic_png(norm_img.data, before_png)
-            render_photographic_png(photo_res.restored_data, after_png)
+            render_photographic_png(enh_res.enhanced_data, after_png)
             artifacts["before_preview.png"] = str(before_png)
             artifacts["after_preview.png"] = str(after_png)
 
-            if photo_res.trail_mask is not None and np.any(photo_res.trail_mask):
+            if enh_res.trail_mask is not None and np.any(enh_res.trail_mask):
                 overlay_png = job.output_dir / "trail_overlay.png"
-                render_photographic_trail_overlay_png(norm_img.data, photo_res.trail_mask, overlay_png)
+                render_photographic_trail_overlay_png(norm_img.data, enh_res.trail_mask, overlay_png)
                 artifacts["trail_overlay.png"] = str(overlay_png)
 
-            out_png = save_photographic_output(
-                photo_res.restored_data,
+            out_png = save_and_validate_photographic_artifact(
+                enh_res.enhanced_data,
                 job.output_dir / "restored.png",
+                alpha_channel=enh_res.alpha_channel,
                 bit_depth=norm_img.bit_depth,
             )
             artifacts["restored.png"] = str(out_png)
-            if (norm_img.bit_depth or 8) >= 16:
-                out_tiff = save_photographic_output(
-                    photo_res.restored_data,
+            primary_artifact = "restored.png"
+
+            if (norm_img.bit_depth or 8) >= 16 or norm_img.detected_format == "TIFF":
+                out_tiff = save_and_validate_photographic_artifact(
+                    enh_res.enhanced_data,
                     job.output_dir / "restored.tiff",
-                    bit_depth=norm_img.bit_depth,
+                    alpha_channel=enh_res.alpha_channel,
+                    bit_depth=max(norm_img.bit_depth or 8, 16),
                 )
                 artifacts["restored.tiff"] = str(out_tiff)
+                primary_artifact = "restored.tiff"
+            elif norm_img.detected_format == "JPEG":
+                out_jpg = save_and_validate_photographic_artifact(
+                    enh_res.enhanced_data,
+                    job.output_dir / "restored.jpg",
+                    alpha_channel=None,
+                    bit_depth=8,
+                )
+                artifacts["restored.jpg"] = str(out_jpg)
+                primary_artifact = "restored.jpg"
 
-            recon_regions = (
-                list(photo_res.trail_removal.reconstructed_regions)
-                if photo_res.trail_removal is not None
-                else []
+            # Compute numeric preservation summary cleanly using existing metrics utility
+            metrics = compute_preservation_metrics(
+                before_img=norm_img.data,
+                after_img=enh_res.enhanced_data,
+                is_bayer=False,
+                reconstructed_mask=enh_res.trail_mask,
             )
-            recon_pct = (
-                photo_res.trail_removal.reconstructed_pct
-                if photo_res.trail_removal is not None
-                else 0.0
-            )
-            recon_count = (
-                photo_res.trail_removal.reconstructed_pixel_count
-                if photo_res.trail_removal is not None
-                else 0
-            )
+
+            recon_regions = list(enh_res.reconstructed_regions)
+            recon_pct = float(enh_res.reconstructed_pct)
+            recon_count = int(enh_res.reconstructed_pixel_count)
             notice = (
                 f"Harmonic inpainting filled {recon_count} pixels ({recon_pct}%) strictly inside the trail mask; unmasked pixels remain unaltered."
                 if recon_count > 0
-                else "No reconstructed trail regions; all pixels outside masks remain untouched."
+                else "No trail pixel interpolation performed."
             )
             limitations = [
-                "Photographic pipeline (Pipeline B): FITS bias/dark/flat calibration does not apply to pre-debayered/non-linear JPEG, PNG, or TIFF captures.",
-            ]
-            if photo_res.denoise_info.get("applied"):
-                limitations.append(
-                    f"Optional photographic denoising ({photo_res.denoise_info.get('mode')}) smooths stochastic noise and may slightly soften faint structures."
-                )
+                "Photographic pipeline (Pipeline B): FITS bias/dark/flat calibration never applies to JPEG, PNG, or TIFF images.",
+                "Conservative photographic enhancements adjust tone/smoothness within existing bit depth and do not synthesize missing optical detail.",
+            ] + list(enh_res.warnings)
+
+            applied_dicts = [op.to_dict() for op in enh_res.applied_operations]
+            skipped_dicts = [op.to_dict() for op in enh_res.skipped_operations]
+            denoise_applied = any(op["operation_id"] == "noise_reduction" for op in applied_dicts)
+            denoise_info = {
+                "mode": enh_res.mode if denoise_applied else "off",
+                "applied": denoise_applied,
+                "engine_version": PHOTO_ENGINE_VERSION,
+            }
 
             audit = {
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "job_id": job.job_id,
                 "pipeline_kind": "photographic",
+                "engine_version": PHOTO_ENGINE_VERSION,
+                "processing_mode": enh_res.mode,
+                "processing_duration_ms": enh_res.duration_ms,
+                "output_validation_status": "VALIDATED" if enh_res.output_validation_passed else "FAILED",
+                "alpha_preserved": enh_res.alpha_channel is not None,
                 "ingestion": norm_img.to_descriptor(),
-                "denoising": photo_res.denoise_info,
+                "applied_operations": applied_dicts,
+                "skipped_operations": skipped_dicts,
+                "warnings": enh_res.warnings,
+                "denoising": denoise_info,
                 "trail_removal": {
-                    "trail_detected": bool(photo_res.trail_detection and photo_res.trail_detection.trail_detected),
+                    "trail_detected": bool(enh_res.trail_mask is not None and np.any(enh_res.trail_mask)),
                     "reconstructed_pixel_count": recon_count,
                     "reconstructed_pct": recon_pct,
                     "reconstructed_regions": recon_regions,
                     "reconstruction_notice": notice,
                 },
-                "preservation_metrics": photo_res.metrics.to_dict(),
+                "preservation_metrics": metrics.to_dict(),
             }
             audit_path = job.output_dir / "audit.json"
             audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
             artifacts["audit.json"] = str(audit_path)
+
+            # Release source & enhanced arrays promptly after artifacts are written cleanly
+            del norm_img, enh_res
 
             job.artifacts = artifacts
             job.compare_payload = {
                 "job_id": job.job_id,
                 "kind": "process",
                 "pipeline_kind": "photographic",
-                "detected_format": norm_img.detected_format,
+                "detected_format": audit["ingestion"]["detected_format"],
                 "calibration_status": "NOT_APPLICABLE",
-                "denoising": photo_res.denoise_info,
-                "metrics": photo_res.metrics.to_dict(),
+                "processing_mode": audit["processing_mode"],
+                "applied_operations": applied_dicts,
+                "skipped_operations": skipped_dicts,
+                "warnings": audit["warnings"],
+                "processing_duration_ms": audit["processing_duration_ms"],
+                "output_validation_status": audit["output_validation_status"],
+                "primary_artifact": primary_artifact,
+                "output_artifact_url": f"/api/v1/download/{job.job_id}/{primary_artifact}",
+                "denoising": denoise_info,
+                "metrics": metrics.to_dict(),
                 "reconstructed_regions": recon_regions,
                 "reconstruction_notice": notice,
                 "scientific_limitations": limitations,

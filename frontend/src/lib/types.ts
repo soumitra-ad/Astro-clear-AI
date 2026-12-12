@@ -117,6 +117,36 @@ export interface CapabilitiesResponse {
     version: string;
     routes: string[];
   };
+  photographic_engine?: {
+    version: string;
+    modes: EnhancementMode[];
+    default_mode: EnhancementMode;
+    formats: string[];
+  };
+}
+
+export type EnhancementMode = "conservative" | "balanced" | "custom";
+
+export interface PhotographicCustomParams {
+  noise_reduction: boolean;
+  noise_strength: number;
+  background_correction: boolean;
+  background_strength: number;
+  exposure_adjustment: boolean;
+  exposure_strength: number;
+  color_balance: boolean;
+  color_strength: number;
+  contrast_enhancement: boolean;
+  contrast_strength: number;
+  sharpening: boolean;
+  sharpen_strength: number;
+}
+
+export interface OperationAuditRecord {
+  operation_id: string;
+  label: string;
+  reason: string;
+  parameters?: Record<string, unknown>;
 }
 
 export type AdaptivePipelineRoute =
@@ -331,6 +361,8 @@ export interface ProcessJobRequest {
   trail_snr_thresh?: number;
   denoise_mode?: DenoiseMode;
   enforce_adaptive_confirmation?: boolean;
+  photographic_mode?: EnhancementMode;
+  photographic_params?: PhotographicCustomParams | null;
 }
 
 export interface JobCreateResponse {
@@ -403,6 +435,14 @@ export interface CompareResponse {
   pipeline_kind?: PipelineKind;
   detected_format?: string;
   calibration_status: CalibrationStatusValue | string;
+  processing_mode?: EnhancementMode;
+  applied_operations?: OperationAuditRecord[];
+  skipped_operations?: OperationAuditRecord[];
+  warnings?: string[];
+  processing_duration_ms?: number;
+  output_validation_status?: string;
+  primary_artifact?: string;
+  output_artifact_url?: string;
   denoising?: {
     mode: DenoiseMode | string;
     applied: boolean;

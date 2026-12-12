@@ -13,6 +13,7 @@ from app.adaptive import ADAPTIVE_ENGINE_VERSION
 from app.classification import CLASSIFIER_VERSION, ImageCategory
 from app.config import Settings
 from app.ingestion.preflight import UNSUPPORTED_FORMAT_HINTS
+from app.photographic import PHOTO_ENGINE_VERSION
 from app.quality import ANALYZER_VERSION
 from app.security import extract_bearer_or_header_token, validate_resource_id
 from app.services.denoiser_service import CheckpointUnavailableError
@@ -59,6 +60,12 @@ def get_capabilities(
     caps["adaptive_engine"] = {
         "version": ADAPTIVE_ENGINE_VERSION,
         "routes": ["scientific_fits", "photographic", "confirmation_required", "rejected"],
+    }
+    caps["photographic_engine"] = {
+        "version": PHOTO_ENGINE_VERSION,
+        "modes": ["conservative", "balanced", "custom"],
+        "default_mode": "conservative",
+        "formats": [".jpg", ".jpeg", ".png", ".tiff", ".tif"],
     }
     return caps
 

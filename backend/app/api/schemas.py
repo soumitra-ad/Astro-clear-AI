@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.adaptive import AdaptiveConfirmRequest, AdaptiveDecision
 from app.classification import ImageCategory
+from app.photographic import EnhancementMode, PhotographicCustomParams
 from app.quality.models import (
     HeuristicScoreBreakdown,
     QualityMetric,
@@ -107,6 +108,8 @@ class ProcessRequest(BaseModel):
     trail_snr_thresh: float = Field(default=3.8, ge=2.0, le=10.0)
     denoise_mode: DenoiseMode = "off"
     enforce_adaptive_confirmation: bool = False
+    photographic_mode: EnhancementMode = "conservative"
+    photographic_params: PhotographicCustomParams | None = None
 
 
 class JobSubmittedResponse(BaseModel):
