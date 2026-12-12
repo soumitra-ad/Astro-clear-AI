@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import get_job_manager, get_settings
 from app.api.schemas import CalibrateRequest, JobStatusResponse, JobSubmittedResponse, ProcessRequest
+from app.adaptive import ADAPTIVE_ENGINE_VERSION
 from app.classification import CLASSIFIER_VERSION, ImageCategory
 from app.config import Settings
 from app.ingestion.preflight import UNSUPPORTED_FORMAT_HINTS
@@ -54,6 +55,10 @@ def get_capabilities(
     caps["quality_analyzer"] = {
         "version": ANALYZER_VERSION,
         "paths": ["scientific_fits", "photographic"],
+    }
+    caps["adaptive_engine"] = {
+        "version": ADAPTIVE_ENGINE_VERSION,
+        "routes": ["scientific_fits", "photographic", "confirmation_required", "rejected"],
     }
     return caps
 

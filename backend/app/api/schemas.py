@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.adaptive import AdaptiveConfirmRequest, AdaptiveDecision
 from app.classification import ImageCategory
 from app.quality.models import (
     HeuristicScoreBreakdown,
@@ -105,6 +106,7 @@ class ProcessRequest(BaseModel):
     enable_trail_removal: bool = True
     trail_snr_thresh: float = Field(default=3.8, ge=2.0, le=10.0)
     denoise_mode: DenoiseMode = "off"
+    enforce_adaptive_confirmation: bool = False
 
 
 class JobSubmittedResponse(BaseModel):

@@ -113,6 +113,63 @@ export interface CapabilitiesResponse {
     version: string;
     paths: string[];
   };
+  adaptive_engine?: {
+    version: string;
+    routes: string[];
+  };
+}
+
+export type AdaptivePipelineRoute =
+  | "scientific_fits"
+  | "photographic"
+  | "confirmation_required"
+  | "rejected";
+
+export interface RecommendedOperation {
+  operation_id: string;
+  label: string;
+  explanation: string;
+  evidence: string[];
+  expected_benefit: string;
+  risk_or_limitation: string;
+  supported: boolean;
+  requires_confirmation: boolean;
+  recommended_enabled: boolean;
+  suggested_params: Record<string, unknown>;
+}
+
+export interface AdaptiveDecision {
+  decision_id: string;
+  upload_id: string;
+  engine_version: string;
+  effective_category: string;
+  auto_classification: string;
+  classification_confidence: number;
+  classification_overridden: boolean;
+  detected_format: string;
+  actual_pipeline_kind: PipelineKind;
+  selected_pipeline: AdaptivePipelineRoute;
+  pipeline_label: string;
+  routing_rationale: string;
+  format_precedence_applied: boolean;
+  quality_available: boolean;
+  quality_summary: string;
+  heuristic_score: number | string | null;
+  missing_metric_keys: string[];
+  recommended_operations: RecommendedOperation[];
+  suggested_process_config: Record<string, unknown>;
+  supported_operations: string[];
+  unsupported_operations: string[];
+  warnings: string[];
+  limitations: string[];
+  requires_confirmation: boolean;
+  confirmation_reasons: string[];
+  confirmed_by_user: boolean;
+  confirmed_pipeline: AdaptivePipelineRoute | null;
+  confirmed_at_utc: string | null;
+  confirmation_note: string | null;
+  execution_allowed: boolean;
+  created_at: string;
 }
 
 export type MetricSeverity = "good" | "needs_attention" | "poor" | "not_measurable";
@@ -272,6 +329,7 @@ export interface ProcessJobRequest {
   enable_trail_removal?: boolean;
   trail_snr_thresh?: number;
   denoise_mode?: DenoiseMode;
+  enforce_adaptive_confirmation?: boolean;
 }
 
 export interface JobCreateResponse {
@@ -379,6 +437,9 @@ export interface SessionImageRecord {
   quality_report?: QualityReport | null;
   quality_loading?: boolean;
   quality_error?: string | null;
+  adaptive_decision?: AdaptiveDecision | null;
+  adaptive_loading?: boolean;
+  adaptive_error?: string | null;
   validation_state: "valid" | "revalidating" | "expired";
   uploaded_at: number;
 }

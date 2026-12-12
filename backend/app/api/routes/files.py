@@ -7,8 +7,11 @@ import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
+from app.adaptive import AdaptiveRoutingConflictError
 from app.api.deps import get_job_manager, get_settings
 from app.api.schemas import (
+    AdaptiveConfirmRequest,
+    AdaptiveDecision,
     BatchUploadResponse,
     ClassificationOverrideRequest,
     ClassificationResponse,
@@ -292,28 +295,6 @@ def classify_stored_image(
     return ClassificationResponse(upload_id=uid, **envelope)
 
 
-@router.get("/quality/{upload_id}", response_model=QualityReport)
-@router.post("/quality/{upload_id}", response_model=QualityReport)
-async def analyze_stored_image_quality(
-    upload_id: str,
-    refresh: bool = False,
-    token: str | None = Depends(extract_bearer_or_header_token),
-    jm: JobManager = Depends(get_job_manager),
-) -> QualityReport:
-    """Run or fetch non-destructive Level 14 pre-enhancement quality report for an owned upload."""
-    uid = validate_resource_id(upload_id, "upload_id")
-    try:
-        payload = await jm.analyze_upload_quality(uid, token, refresh=refresh)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=sanitize_error_text(str(exc)),
-        ) from exc
-    return QualityReport(**payload)
-
-
 @router.put("/classify/{upload_id}/override", response_model=ClassificationResponse)
 def override_stored_image_classification(
     upload_id: str,
@@ -355,3 +336,51 @@ async def analyze_stored_image_quality(
             detail=sanitize_error_text(str(exc)),
         ) from exc
     return QualityReport(**payload)
+
+
+@router.get("/adaptive/{upload_id}", response_model=AdaptiveDecision)
+@router.post("/adaptive/{upload_id}", response_model=AdaptiveDecision)
+async def preview_adaptive_decision(
+    upload_id: str,
+    refresh: bool = False,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> AdaptiveDecision:
+    """Return non-executing Level 15 adaptive routing decision and quality-backed recommendations."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        payload = await jm.get_adaptive_decision(uid, token, refresh=refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=sanitize_error_text(str(exc)),
+        ) from exc
+    return AdaptiveDecision(**payload)
+
+
+@router.post("/adaptive/{upload_id}/confirm", response_model=AdaptiveDecision)
+async def confirm_adaptive_decision_route(
+    upload_id: str,
+    body: AdaptiveConfirmRequest,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> AdaptiveDecision:
+    """Record explicit user confirmation on a guarded adaptive routing plan without executing jobs."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        payload = await jm.confirm_adaptive_decision(uid, token, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdaptiveRoutingConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=sanitize_error_text(str(exc)),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=sanitize_error_text(str(exc)),
+        ) from exc
+    return AdaptiveDecision(**payload)
