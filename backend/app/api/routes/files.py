@@ -13,6 +13,7 @@ from app.api.schemas import (
     ClassificationOverrideRequest,
     ClassificationResponse,
     MetadataResponse,
+    QualityReport,
     UploadResponse,
     ValidationResponse,
 )
@@ -21,6 +22,7 @@ from app.ingestion.preflight import classify_extension
 from app.security import (
     ensure_within_base,
     extract_bearer_or_header_token,
+    sanitize_error_text,
     stream_validated_upload,
     validate_resource_id,
     validate_uploaded_image,
@@ -290,6 +292,28 @@ def classify_stored_image(
     return ClassificationResponse(upload_id=uid, **envelope)
 
 
+@router.get("/quality/{upload_id}", response_model=QualityReport)
+@router.post("/quality/{upload_id}", response_model=QualityReport)
+async def analyze_stored_image_quality(
+    upload_id: str,
+    refresh: bool = False,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> QualityReport:
+    """Run or fetch non-destructive Level 14 pre-enhancement quality report for an owned upload."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        payload = await jm.analyze_upload_quality(uid, token, refresh=refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=sanitize_error_text(str(exc)),
+        ) from exc
+    return QualityReport(**payload)
+
+
 @router.put("/classify/{upload_id}/override", response_model=ClassificationResponse)
 def override_stored_image_classification(
     upload_id: str,
@@ -309,3 +333,25 @@ def override_stored_image_classification(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return ClassificationResponse(upload_id=uid, **envelope)
+
+
+@router.get("/quality/{upload_id}", response_model=QualityReport)
+@router.post("/quality/{upload_id}", response_model=QualityReport)
+async def analyze_stored_image_quality(
+    upload_id: str,
+    refresh: bool = False,
+    token: str | None = Depends(extract_bearer_or_header_token),
+    jm: JobManager = Depends(get_job_manager),
+) -> QualityReport:
+    """Run or fetch non-destructive Level 14 pre-enhancement quality report for an owned upload."""
+    uid = validate_resource_id(upload_id, "upload_id")
+    try:
+        payload = await jm.analyze_upload_quality(uid, token, refresh=refresh)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=sanitize_error_text(str(exc)),
+        ) from exc
+    return QualityReport(**payload)

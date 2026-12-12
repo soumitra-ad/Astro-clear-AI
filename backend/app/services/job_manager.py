@@ -37,6 +37,7 @@ from app.processing import (
     load_fits,
     save_fits,
 )
+from app.quality import analyze_image_quality
 from app.security import (
     ensure_within_base,
     generate_owner_token,
@@ -99,6 +100,7 @@ class UploadRecord:
     validation_summary: dict[str, Any] | None = None
     auto_classification: dict[str, Any] | None = None
     user_override: dict[str, Any] | None = None
+    quality_report: dict[str, Any] | None = None
 
 
 @dataclass
@@ -141,6 +143,7 @@ class JobManager:
         self._uploads: dict[str, UploadRecord] = {}
         self._jobs: dict[str, JobRecord] = {}
         self._daily_job_counts: dict[tuple[str, str], int] = {}
+        self._quality_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._semaphore: asyncio.Semaphore | None = None
         self.denoiser = DenoiserService(
             settings.checkpoint_path,
@@ -233,12 +236,75 @@ class JobManager:
         ).to_dict()
         with self._lock:
             rec.user_override = override
+            # Invalidate cached quality report so category-dependent indicators/recommendations refresh
+            rec.quality_report = None
         assert rec.auto_classification is not None
         return build_classification_envelope(
             rec.auto_classification,
             rec.user_override,
             rec.validation_summary,
         )
+
+    async def analyze_upload_quality(
+        self,
+        upload_id: str,
+        token: str | None,
+        *,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Run or return cached non-destructive Level 14 quality report with single-flight dedup."""
+        rec = self.get_upload(upload_id, token)
+
+        with self._lock:
+            if not refresh and rec.quality_report is not None:
+                return rec.quality_report
+            existing_task = self._quality_tasks.get(upload_id)
+
+        if existing_task is not None and not existing_task.done():
+            return await existing_task
+
+        envelope = self.classify_upload(upload_id, token)
+        effective_category = str(envelope.get("classification") or "UNKNOWN_REVIEW_REQUIRED")
+        summary = dict(rec.validation_summary or {})
+        if not summary:
+            summary = validate_uploaded_image(
+                rec.file_path,
+                display_filename=rec.display_filename,
+                max_width=self.settings.max_image_width,
+                max_height=self.settings.max_image_height,
+                max_pixels=self.settings.max_image_pixels,
+                max_processing_memory_mb=self.settings.max_processing_memory_mb,
+            )
+
+        async def _run_quality() -> dict[str, Any]:
+            async with self._get_semaphore():
+                report = await asyncio.to_thread(
+                    analyze_image_quality,
+                    rec.file_path,
+                    upload_id=upload_id,
+                    header_summary=summary,
+                    image_category=effective_category,
+                )
+                payload = report.model_dump()
+                with self._lock:
+                    if upload_id in self._uploads:
+                        self._uploads[upload_id].quality_report = payload
+                return payload
+
+        with self._lock:
+            again_task = self._quality_tasks.get(upload_id)
+            if again_task is not None and not again_task.done():
+                task = again_task
+            else:
+                task = asyncio.create_task(_run_quality())
+                self._quality_tasks[upload_id] = task
+
+        try:
+            return await task
+        finally:
+            with self._lock:
+                if self._quality_tasks.get(upload_id) is task and task.done():
+                    self._quality_tasks.pop(upload_id, None)
 
     def get_upload(self, upload_id: str, token: str | None) -> UploadRecord:
         self.cleanup_expired()
@@ -935,6 +1001,9 @@ class JobManager:
             expired_uploads = [uid for uid, rec in self._uploads.items() if rec.created_at < cutoff]
             for uid in expired_uploads:
                 rec = self._uploads.pop(uid)
+                q_task = self._quality_tasks.pop(uid, None)
+                if q_task is not None and not q_task.done():
+                    q_task.cancel()
                 shutil.rmtree(self.uploads_dir / rec.upload_id, ignore_errors=True)
                 removed += 1
 

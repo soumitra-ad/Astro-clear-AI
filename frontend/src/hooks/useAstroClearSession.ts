@@ -11,6 +11,7 @@ import {
   fetchJobCompare,
   fetchJobStatus,
   fetchUploadMetadata,
+  fetchUploadQuality,
   getApiBaseUrl,
   overrideUploadClassification,
   startCalibrationJob,
@@ -382,11 +383,42 @@ export function useAstroClearSession() {
             header_summary: refreshedHeader,
             quick_metrics: quickMetrics,
             classification,
+            quality_report: null,
+            quality_loading: targetRole === "light",
+            quality_error: null,
             validation_state: refreshedHeader.valid ? "valid" : "expired",
             uploaded_at: Date.now(),
           };
 
           setImages((prev) => [record, ...prev]);
+
+          if (targetRole === "light" && activeOwnerToken) {
+            const tok = activeOwnerToken;
+            const uid = res.upload_id;
+            void fetchUploadQuality(uid, tok, false, apiBaseUrl)
+              .then((report) => {
+                setImages((prev) =>
+                  prev.map((item) =>
+                    item.upload_id === uid
+                      ? { ...item, quality_report: report, quality_loading: false, quality_error: null }
+                      : item,
+                  ),
+                );
+              })
+              .catch((qErr) => {
+                const msg =
+                  qErr instanceof AstroClearApiError
+                    ? qErr.message
+                    : "Quality analysis unavailable for this upload.";
+                setImages((prev) =>
+                  prev.map((item) =>
+                    item.upload_id === uid
+                      ? { ...item, quality_loading: false, quality_error: msg }
+                      : item,
+                  ),
+                );
+              });
+          }
 
           if (targetRole === "light") {
             setSelectedLightId(res.upload_id);
@@ -854,6 +886,40 @@ export function useAstroClearSession() {
     images.find((i) => i.role === "light") ??
     null;
 
+  const analyzeImageQuality = useCallback(
+    async (uploadId: string, refresh = true) => {
+      if (!ownerToken) return;
+      setImages((prev) =>
+        prev.map((item) =>
+          item.upload_id === uploadId
+            ? { ...item, quality_loading: true, quality_error: null }
+            : item,
+        ),
+      );
+      try {
+        const report = await fetchUploadQuality(uploadId, ownerToken, refresh, apiBaseUrl);
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, quality_report: report, quality_loading: false, quality_error: null }
+              : item,
+          ),
+        );
+      } catch (err) {
+        const message =
+          err instanceof AstroClearApiError ? err.message : "Quality analysis failed.";
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, quality_loading: false, quality_error: message }
+              : item,
+          ),
+        );
+      }
+    },
+    [apiBaseUrl, ownerToken],
+  );
+
   const overrideImageClassification = useCallback(
     async (uploadId: string, category: ImageCategory, reason?: string) => {
       if (!ownerToken) {
@@ -869,12 +935,13 @@ export function useAstroClearSession() {
       setImages((prev) =>
         prev.map((item) =>
           item.upload_id === uploadId
-            ? { ...item, classification: updated }
+            ? { ...item, classification: updated, quality_report: null }
             : item,
         ),
       );
+      void analyzeImageQuality(uploadId, true);
     },
-    [apiBaseUrl, ownerToken],
+    [analyzeImageQuality, apiBaseUrl, ownerToken],
   );
 
   const compatibilityWarnings = useMemo(() => {
@@ -902,6 +969,7 @@ export function useAstroClearSession() {
     setUploadError,
     handleUploadFile,
     handleUploadFiles,
+    analyzeImageQuality,
     overrideImageClassification,
     revalidateUpload,
     removeUpload,

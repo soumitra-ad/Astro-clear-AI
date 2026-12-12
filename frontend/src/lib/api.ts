@@ -11,6 +11,7 @@ import type {
   JobStatusResponse,
   MetadataResponse,
   ProcessJobRequest,
+  QualityReport,
   UploadResponse,
   ValidateResponse,
 } from "./types";
@@ -277,6 +278,25 @@ export async function overrideUploadClassification(
         "X-AstroClear-Token": ownerToken,
       },
       body: JSON.stringify({ classification, reason: reason ?? null }),
+    },
+    baseUrlOverride,
+  );
+}
+
+export async function fetchUploadQuality(
+  uploadId: string,
+  ownerToken: string,
+  refresh = false,
+  baseUrlOverride?: string,
+): Promise<QualityReport> {
+  const qs = refresh ? "?refresh=true" : "";
+  return requestJson<QualityReport>(
+    `/api/v1/quality/${encodeURIComponent(uploadId)}${qs}`,
+    {
+      method: refresh ? "POST" : "GET",
+      headers: {
+        "X-AstroClear-Token": ownerToken,
+      },
     },
     baseUrlOverride,
   );

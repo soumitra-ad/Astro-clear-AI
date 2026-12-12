@@ -21,6 +21,7 @@ import {
   formatBytes,
 } from "@/components/workspace/FitsUploadZone";
 import { ImageClassificationCard } from "@/components/workspace/ImageClassificationCard";
+import { QualityReportPanel } from "@/components/workspace/QualityReportPanel";
 import { FitsComparisonViewer } from "@/components/image-viewer/FitsComparisonViewer";
 import { ProcessingControlsPanel } from "@/components/processing/ProcessingControlsPanel";
 import { JobStatusResults } from "@/components/processing/JobStatusResults";
@@ -227,6 +228,14 @@ export default function WorkspacePage() {
                   image={selectedLight}
                   backendOffline={isBackendOffline}
                   onOverrideClassification={session.overrideImageClassification}
+                />
+              ) : null}
+
+              {selectedLight ? (
+                <QualityReportPanel
+                  image={selectedLight}
+                  backendOffline={isBackendOffline}
+                  onRefreshQuality={session.analyzeImageQuality}
                 />
               ) : null}
 

@@ -7,6 +7,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.classification import ImageCategory
+from app.quality.models import (
+    HeuristicScoreBreakdown,
+    QualityMetric,
+    QualityRecommendation,
+    QualityReport,
+)
 from app.services.denoiser_service import DenoiseMode
 from app.services.job_manager import UploadRole
 
