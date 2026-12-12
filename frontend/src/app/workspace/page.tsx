@@ -22,6 +22,7 @@ import {
 } from "@/components/workspace/FitsUploadZone";
 import { ImageClassificationCard } from "@/components/workspace/ImageClassificationCard";
 import { QualityReportPanel } from "@/components/workspace/QualityReportPanel";
+import { AdaptiveRoutingPanel } from "@/components/workspace/AdaptiveRoutingPanel";
 import { FitsComparisonViewer } from "@/components/image-viewer/FitsComparisonViewer";
 import { ProcessingControlsPanel } from "@/components/processing/ProcessingControlsPanel";
 import { JobStatusResults } from "@/components/processing/JobStatusResults";
@@ -236,6 +237,16 @@ export default function WorkspacePage() {
                   image={selectedLight}
                   backendOffline={isBackendOffline}
                   onRefreshQuality={session.analyzeImageQuality}
+                />
+              ) : null}
+
+              {selectedLight ? (
+                <AdaptiveRoutingPanel
+                  image={selectedLight}
+                  backendOffline={isBackendOffline}
+                  onRefreshDecision={session.refreshAdaptiveDecision}
+                  onConfirmDecision={session.confirmAdaptivePlan}
+                  onApplyRecommendedConfig={session.applyAdaptiveSuggestion}
                 />
               ) : null}
 

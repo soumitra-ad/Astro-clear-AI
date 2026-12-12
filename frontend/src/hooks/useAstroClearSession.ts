@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AstroClearApiError,
   checkBackendHealth,
+  confirmAdaptiveDecision,
   deleteOrCancelJob,
   downloadArtifactToDisk,
+  fetchAdaptiveDecision,
   fetchAuthenticatedArtifactBlob,
   fetchCapabilities,
   fetchJobCompare,
@@ -20,12 +22,14 @@ import {
   validateUploadById,
 } from "@/lib/api";
 import type {
+  AdaptiveDecision,
   BackgroundMethod,
   CapabilitiesResponse,
   DarkMode,
   DenoiseMode,
   FrameRole,
   ImageCategory,
+  PipelineKind,
   SessionImageRecord,
   WorkspaceJobRecord,
 } from "@/lib/types";
@@ -386,6 +390,9 @@ export function useAstroClearSession() {
             quality_report: null,
             quality_loading: targetRole === "light",
             quality_error: null,
+            adaptive_decision: null,
+            adaptive_loading: targetRole === "light",
+            adaptive_error: null,
             validation_state: refreshedHeader.valid ? "valid" : "expired",
             uploaded_at: Date.now(),
           };
@@ -417,6 +424,31 @@ export function useAstroClearSession() {
                       : item,
                   ),
                 );
+              })
+              .finally(() => {
+                void fetchAdaptiveDecision(uid, tok, false, apiBaseUrl)
+                  .then((dec) => {
+                    setImages((prev) =>
+                      prev.map((item) =>
+                        item.upload_id === uid
+                          ? { ...item, adaptive_decision: dec, adaptive_loading: false, adaptive_error: null }
+                          : item,
+                      ),
+                    );
+                  })
+                  .catch((aErr) => {
+                    const msg =
+                      aErr instanceof AstroClearApiError
+                        ? aErr.message
+                        : "Adaptive routing preview unavailable.";
+                    setImages((prev) =>
+                      prev.map((item) =>
+                        item.upload_id === uid
+                          ? { ...item, adaptive_loading: false, adaptive_error: msg }
+                          : item,
+                      ),
+                    );
+                  });
               });
           }
 
@@ -769,6 +801,7 @@ export function useAstroClearSession() {
                   enable_trail_removal: config.enableTrailRemoval,
                   trail_snr_thresh: config.trailSnrThresh,
                   denoise_mode: config.denoiseMode,
+                  enforce_adaptive_confirmation: Boolean(selectedImage?.adaptive_decision),
                 },
                 ownerToken,
                 apiBaseUrl,
@@ -920,6 +953,118 @@ export function useAstroClearSession() {
     [apiBaseUrl, ownerToken],
   );
 
+  const refreshAdaptiveDecision = useCallback(
+    async (uploadId: string, refresh = true) => {
+      if (!ownerToken) return;
+      setImages((prev) =>
+        prev.map((item) =>
+          item.upload_id === uploadId
+            ? { ...item, adaptive_loading: true, adaptive_error: null }
+            : item,
+        ),
+      );
+      try {
+        const dec = await fetchAdaptiveDecision(uploadId, ownerToken, refresh, apiBaseUrl);
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, adaptive_decision: dec, adaptive_loading: false, adaptive_error: null }
+              : item,
+          ),
+        );
+      } catch (err) {
+        const msg =
+          err instanceof AstroClearApiError ? err.message : "Adaptive decision failed.";
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, adaptive_loading: false, adaptive_error: msg }
+              : item,
+          ),
+        );
+      }
+    },
+    [apiBaseUrl, ownerToken],
+  );
+
+  const confirmAdaptivePlan = useCallback(
+    async (
+      uploadId: string,
+      selectedPipeline?: PipelineKind | null,
+      note?: string,
+    ) => {
+      if (!ownerToken) return;
+      setImages((prev) =>
+        prev.map((item) =>
+          item.upload_id === uploadId
+            ? { ...item, adaptive_loading: true, adaptive_error: null }
+            : item,
+        ),
+      );
+      try {
+        const updated = await confirmAdaptiveDecision(
+          uploadId,
+          ownerToken,
+          {
+            confirm: true,
+            selected_pipeline: selectedPipeline ?? null,
+            acknowledged_warnings: true,
+            note: note ?? null,
+          },
+          apiBaseUrl,
+        );
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, adaptive_decision: updated, adaptive_loading: false, adaptive_error: null }
+              : item,
+          ),
+        );
+      } catch (err) {
+        const msg =
+          err instanceof AstroClearApiError ? err.message : "Confirmation could not be recorded.";
+        setImages((prev) =>
+          prev.map((item) =>
+            item.upload_id === uploadId
+              ? { ...item, adaptive_loading: false, adaptive_error: msg }
+              : item,
+          ),
+        );
+      }
+    },
+    [apiBaseUrl, ownerToken],
+  );
+
+  const applyAdaptiveSuggestion = useCallback(
+    (decision: AdaptiveDecision) => {
+      const cfg = decision.suggested_process_config || {};
+      const isPhoto = decision.actual_pipeline_kind === "photographic";
+      setConfig((prev) => ({
+        ...prev,
+        enableCalibration: isPhoto ? false : Boolean(cfg.enable_calibration ?? prev.enableCalibration),
+        useDefaultMasters: isPhoto ? false : prev.useDefaultMasters,
+        biasUploadId: isPhoto ? null : prev.biasUploadId,
+        darkUploadId: isPhoto ? null : prev.darkUploadId,
+        flatUploadId: isPhoto ? null : prev.flatUploadId,
+        enableBackgroundCorrection: Boolean(
+          cfg.enable_background_correction ?? prev.enableBackgroundCorrection,
+        ),
+        backgroundMethod:
+          cfg.background_method === "poly3" || cfg.background_method === "rbf"
+            ? cfg.background_method
+            : "poly2",
+        enableTrailDetection: Boolean(
+          cfg.enable_trail_detection ?? prev.enableTrailDetection,
+        ),
+        enableTrailRemoval: Boolean(
+          cfg.enable_trail_removal ?? prev.enableTrailRemoval,
+        ),
+        denoiseMode: "off", // Keep safe scientific default until user opts in manually
+      }));
+    },
+    [],
+  );
+
   const overrideImageClassification = useCallback(
     async (uploadId: string, category: ImageCategory, reason?: string) => {
       if (!ownerToken) {
@@ -935,13 +1080,14 @@ export function useAstroClearSession() {
       setImages((prev) =>
         prev.map((item) =>
           item.upload_id === uploadId
-            ? { ...item, classification: updated, quality_report: null }
+            ? { ...item, classification: updated, quality_report: null, adaptive_decision: null }
             : item,
         ),
       );
-      void analyzeImageQuality(uploadId, true);
+      await analyzeImageQuality(uploadId, true);
+      await refreshAdaptiveDecision(uploadId, true);
     },
-    [analyzeImageQuality, apiBaseUrl, ownerToken],
+    [analyzeImageQuality, apiBaseUrl, ownerToken, refreshAdaptiveDecision],
   );
 
   const compatibilityWarnings = useMemo(() => {
@@ -970,6 +1116,9 @@ export function useAstroClearSession() {
     handleUploadFile,
     handleUploadFiles,
     analyzeImageQuality,
+    refreshAdaptiveDecision,
+    confirmAdaptivePlan,
+    applyAdaptiveSuggestion,
     overrideImageClassification,
     revalidateUpload,
     removeUpload,

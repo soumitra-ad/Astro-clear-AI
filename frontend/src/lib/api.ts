@@ -1,4 +1,5 @@
 import type {
+  AdaptiveDecision,
   CalibrateJobRequest,
   CapabilitiesResponse,
   ClassificationEnvelope,
@@ -10,6 +11,7 @@ import type {
   JobDeleteResponse,
   JobStatusResponse,
   MetadataResponse,
+  PipelineKind,
   ProcessJobRequest,
   QualityReport,
   UploadResponse,
@@ -297,6 +299,50 @@ export async function fetchUploadQuality(
       headers: {
         "X-AstroClear-Token": ownerToken,
       },
+    },
+    baseUrlOverride,
+  );
+}
+
+export async function fetchAdaptiveDecision(
+  uploadId: string,
+  ownerToken: string,
+  refresh = false,
+  baseUrlOverride?: string,
+): Promise<AdaptiveDecision> {
+  const qs = refresh ? "?refresh=true" : "";
+  return requestJson<AdaptiveDecision>(
+    `/api/v1/adaptive/${encodeURIComponent(uploadId)}${qs}`,
+    {
+      method: refresh ? "POST" : "GET",
+      headers: {
+        "X-AstroClear-Token": ownerToken,
+      },
+    },
+    baseUrlOverride,
+  );
+}
+
+export async function confirmAdaptiveDecision(
+  uploadId: string,
+  ownerToken: string,
+  payload: {
+    confirm?: boolean;
+    selected_pipeline?: PipelineKind | null;
+    acknowledged_warnings?: boolean;
+    note?: string | null;
+  },
+  baseUrlOverride?: string,
+): Promise<AdaptiveDecision> {
+  return requestJson<AdaptiveDecision>(
+    `/api/v1/adaptive/${encodeURIComponent(uploadId)}/confirm`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-AstroClear-Token": ownerToken,
+      },
+      body: JSON.stringify(payload),
     },
     baseUrlOverride,
   );

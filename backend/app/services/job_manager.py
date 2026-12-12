@@ -16,6 +16,13 @@ from typing import Any, Literal
 
 import numpy as np
 
+from app.adaptive import (
+    AdaptiveConfirmRequest,
+    AdaptiveDecision,
+    AdaptiveRoutingConflictError,
+    apply_adaptive_confirmation,
+    evaluate_adaptive_decision,
+)
 from app.classification import (
     ImageCategory,
     UserClassificationOverride,
@@ -101,6 +108,7 @@ class UploadRecord:
     auto_classification: dict[str, Any] | None = None
     user_override: dict[str, Any] | None = None
     quality_report: dict[str, Any] | None = None
+    adaptive_decision: dict[str, Any] | None = None
 
 
 @dataclass
@@ -144,6 +152,7 @@ class JobManager:
         self._jobs: dict[str, JobRecord] = {}
         self._daily_job_counts: dict[tuple[str, str], int] = {}
         self._quality_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
+        self._adaptive_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self._semaphore: asyncio.Semaphore | None = None
         self.denoiser = DenoiserService(
             settings.checkpoint_path,
@@ -236,8 +245,9 @@ class JobManager:
         ).to_dict()
         with self._lock:
             rec.user_override = override
-            # Invalidate cached quality report so category-dependent indicators/recommendations refresh
+            # Invalidate cached quality & adaptive reports so category changes propagate cleanly
             rec.quality_report = None
+            rec.adaptive_decision = None
         assert rec.auto_classification is not None
         return build_classification_envelope(
             rec.auto_classification,
@@ -289,6 +299,7 @@ class JobManager:
                 with self._lock:
                     if upload_id in self._uploads:
                         self._uploads[upload_id].quality_report = payload
+                        self._uploads[upload_id].adaptive_decision = None
                 return payload
 
         with self._lock:
@@ -305,6 +316,89 @@ class JobManager:
             with self._lock:
                 if self._quality_tasks.get(upload_id) is task and task.done():
                     self._quality_tasks.pop(upload_id, None)
+
+    async def get_adaptive_decision(
+        self,
+        upload_id: str,
+        token: str | None,
+        *,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Evaluate non-executing Level 15 adaptive pipeline routing & recommendations."""
+        rec = self.get_upload(upload_id, token)
+
+        with self._lock:
+            if not refresh and rec.adaptive_decision is not None:
+                return rec.adaptive_decision
+            existing_task = self._adaptive_tasks.get(upload_id)
+
+        if existing_task is not None and not existing_task.done():
+            return await existing_task
+
+        async def _compute() -> dict[str, Any]:
+            cls_env = self.classify_upload(upload_id, token)
+            summary = dict(rec.validation_summary or {})
+            if not summary:
+                summary = validate_uploaded_image(
+                    rec.file_path,
+                    display_filename=rec.display_filename,
+                    max_width=self.settings.max_image_width,
+                    max_height=self.settings.max_image_height,
+                    max_pixels=self.settings.max_image_pixels,
+                    max_processing_memory_mb=self.settings.max_processing_memory_mb,
+                )
+
+            q_rep = rec.quality_report
+            if q_rep is None or refresh:
+                try:
+                    q_rep = await self.analyze_upload_quality(upload_id, token, refresh=False)
+                except ValueError:
+                    q_rep = None
+
+            tiny_ok, _, _ = self.denoiser.check_checkpoint()
+            decision = evaluate_adaptive_decision(
+                upload_id=upload_id,
+                header_summary=summary,
+                classification_envelope=cls_env,
+                quality_report=q_rep,
+                tiny_unet_available=bool(tiny_ok),
+            )
+            payload = decision.model_dump()
+            with self._lock:
+                if upload_id in self._uploads:
+                    self._uploads[upload_id].adaptive_decision = payload
+            return payload
+
+        with self._lock:
+            again = self._adaptive_tasks.get(upload_id)
+            if again is not None and not again.done():
+                task = again
+            else:
+                task = asyncio.create_task(_compute())
+                self._adaptive_tasks[upload_id] = task
+
+        try:
+            return await task
+        finally:
+            with self._lock:
+                if self._adaptive_tasks.get(upload_id) is task and task.done():
+                    self._adaptive_tasks.pop(upload_id, None)
+
+    async def confirm_adaptive_decision(
+        self,
+        upload_id: str,
+        token: str | None,
+        req: AdaptiveConfirmRequest,
+    ) -> dict[str, Any]:
+        """Record explicit user confirmation on an AdaptiveDecision enforcing format safety."""
+        current_dict = await self.get_adaptive_decision(upload_id, token, refresh=False)
+        current = AdaptiveDecision(**current_dict)
+        updated = apply_adaptive_confirmation(current, req)
+        payload = updated.model_dump()
+        with self._lock:
+            if upload_id in self._uploads:
+                self._uploads[upload_id].adaptive_decision = payload
+        return payload
 
     def get_upload(self, upload_id: str, token: str | None) -> UploadRecord:
         self.cleanup_expired()
@@ -423,6 +517,34 @@ class JobManager:
         has_cal_masters = any(
             params.get(k) is not None for k in ("bias_upload_id", "dark_upload_id", "flat_upload_id")
         ) or bool(params.get("use_default_masters", False))
+
+        # Level 15 safety guard: never run pipelines on unsupported/non-astronomical uploads
+        effective_cat = (
+            (upload_rec.user_override or {}).get("selected_classification")
+            or (upload_rec.auto_classification or {}).get("classification")
+        )
+        if effective_cat == "UNSUPPORTED_NON_ASTRONOMICAL":
+            raise JobLimitError(
+                "Uploaded frame is classified as unsupported or non-astronomical and cannot be processed. "
+                "Override the classification first only if this is genuine astronomical data.",
+                status_code=422,
+            )
+
+        if kind == "process" and bool(params.get("enforce_adaptive_confirmation", False)):
+            if upload_rec.adaptive_decision is None:
+                await self.get_adaptive_decision(upload_id, token, refresh=False)
+            dec = upload_rec.adaptive_decision or {}
+            if dec.get("selected_pipeline") == "rejected":
+                raise JobLimitError(
+                    "Adaptive routing rejected this upload; processing is blocked.",
+                    status_code=422,
+                )
+            if not dec.get("execution_allowed", False):
+                reasons = "; ".join(dec.get("confirmation_reasons") or ["Explicit confirmation required."])
+                raise JobLimitError(
+                    f"Adaptive confirmation required before execution: {reasons}",
+                    status_code=409,
+                )
 
         denoise_mode: DenoiseMode = params.get("denoise_mode", "off")
         if upload_rec.pipeline_kind == "photographic":
@@ -1004,6 +1126,9 @@ class JobManager:
                 q_task = self._quality_tasks.pop(uid, None)
                 if q_task is not None and not q_task.done():
                     q_task.cancel()
+                a_task = self._adaptive_tasks.pop(uid, None)
+                if a_task is not None and not a_task.done():
+                    a_task.cancel()
                 shutil.rmtree(self.uploads_dir / rec.upload_id, ignore_errors=True)
                 removed += 1
 
