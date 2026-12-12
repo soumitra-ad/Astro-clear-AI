@@ -10,6 +10,8 @@ import type {
   CapabilitiesResponse,
   DarkMode,
   DenoiseMode,
+  EnhancementMode,
+  PhotographicCustomParams,
   SessionImageRecord,
 } from "@/lib/types";
 
@@ -114,9 +116,127 @@ export function ProcessingControlsPanel({
             Photographic Pipeline Active ({selectedLight?.detected_format})
           </p>
           <p className="mt-0.5 text-violet-200/85">
-            FITS bias/dark/flat calibration does not run on photographic captures. Background
-            gradient correction, trail removal, and optional Classical Bilateral remain active.
+            FITS bias/dark/flat calibration never runs on photographic captures. Conservative
+            star-protected enhancement preserves highlights, orientation, and color balance.
           </p>
+        </div>
+      ) : null}
+
+      {isPhotographicLight ? (
+        <div className="space-y-3 rounded-md border border-border/70 bg-[#090d16] p-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-100">
+                1. Photographic Enhancement Mode
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Defaults to Conservative to avoid halos, clipping, or lost faint structures.
+              </p>
+            </div>
+            <span className="font-mono text-[10px] text-slate-400">
+              Default: Conservative
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Photographic enhancement mode">
+            {(
+              [
+                { id: "conservative", label: "Conservative", desc: "Minimal safe adjustments" },
+                { id: "balanced", label: "Balanced", desc: "Moderate lift & acutance" },
+                { id: "custom", label: "Custom", desc: "Adjust operations" },
+              ] as { id: EnhancementMode; label: string; desc: string }[]
+            ).map((opt) => {
+              const selected = config.photographicMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() =>
+                    onChange((prev) => ({ ...prev, photographicMode: opt.id }))
+                  }
+                  className={cn(
+                    "rounded border p-2 text-left transition-colors",
+                    selected
+                      ? "border-violet-400/50 bg-violet-500/15 text-violet-100"
+                      : "border-border bg-[#0c111c] text-slate-300 hover:border-slate-600",
+                  )}
+                >
+                  <p className="text-xs font-medium">{opt.label}</p>
+                  <p className="mt-0.5 text-[10px] text-slate-400">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          {config.photographicMode === "custom" ? (
+            <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
+              {(
+                [
+                  { key: "noise_reduction", strengthKey: "noise_strength", label: "Noise reduction" },
+                  { key: "background_correction", strengthKey: "background_strength", label: "Background flatten" },
+                  { key: "exposure_adjustment", strengthKey: "exposure_strength", label: "Highlight-safe exposure" },
+                  { key: "color_balance", strengthKey: "color_strength", label: "Color neutrality" },
+                  { key: "contrast_enhancement", strengthKey: "contrast_strength", label: "Contrast S-curve" },
+                  { key: "sharpening", strengthKey: "sharpen_strength", label: "Conservative sharpen" },
+                ] as {
+                  key: keyof PhotographicCustomParams;
+                  strengthKey: keyof PhotographicCustomParams;
+                  label: string;
+                }[]
+              ).map((item) => {
+                const enabled = Boolean(config.photographicParams[item.key]);
+                const val = Number(config.photographicParams[item.strengthKey]);
+                return (
+                  <div key={String(item.key)} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-slate-300">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          onChange={(e) =>
+                            onChange((prev) => ({
+                              ...prev,
+                              photographicParams: {
+                                ...prev.photographicParams,
+                                [item.key]: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="accent-violet-400"
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {enabled ? `${Math.round(val * 100)}%` : "Off"}
+                      </span>
+                    </div>
+                    {enabled ? (
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        value={val}
+                        aria-label={`${item.label} strength`}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            photographicParams: {
+                              ...prev.photographicParams,
+                              [item.strengthKey]: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="h-1.5 w-full accent-violet-400"
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -504,7 +624,7 @@ export function ProcessingControlsPanel({
           className="h-10 w-full bg-sky-400 font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
         >
           <Play className="mr-1.5 size-4" aria-hidden="true" />
-          Run Full Pipeline
+          {isPhotographicLight ? "Run Photographic Enhancement" : "Run Full Pipeline"}
         </Button>
         <Button
           type="button"

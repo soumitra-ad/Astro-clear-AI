@@ -18,8 +18,9 @@ import type { JobStatusValue, WorkspaceJobRecord } from "@/lib/types";
 const ARTIFACT_LABELS: Record<string, string> = {
   "calibrated.fits": "Calibrated Linear FITS",
   "restored.fits": "Restored Linear FITS",
-  "restored.png": "Restored Lossless PNG",
-  "restored.tiff": "Restored 16-bit TIFF",
+  "restored.png": "Enhanced Lossless PNG",
+  "restored.tiff": "Enhanced 16-bit TIFF",
+  "restored.jpg": "Enhanced JPEG Image",
   "background_model.fits": "Sky Background Model FITS",
   "trail_mask.fits": "Binary Trail Mask FITS",
   "audit.json": "Processing Audit Provenance JSON",
@@ -189,6 +190,91 @@ export function JobStatusResults({
         >
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-400" aria-hidden="true" />
           <p>{activeJob.error}</p>
+        </div>
+      ) : null}
+
+      {activeJob.compare?.pipeline_kind === "photographic" &&
+      activeJob.status === "completed" ? (
+        <div className="space-y-3 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs tracking-wider text-slate-300 uppercase">
+                Photographic Enhancement Audit
+              </span>
+              {activeJob.compare.processing_mode ? (
+                <Badge
+                  variant="outline"
+                  className="border-violet-500/35 bg-violet-500/10 text-[10px] uppercase text-violet-200"
+                >
+                  Mode: {activeJob.compare.processing_mode}
+                </Badge>
+              ) : null}
+              {activeJob.compare.output_validation_status ? (
+                <Badge
+                  variant="outline"
+                  className="border-emerald-500/35 bg-emerald-500/10 text-[10px] text-emerald-300"
+                >
+                  Output: {activeJob.compare.output_validation_status}
+                </Badge>
+              ) : null}
+              {typeof activeJob.compare.processing_duration_ms === "number" ? (
+                <span className="font-mono text-[11px] text-slate-400">
+                  {activeJob.compare.processing_duration_ms.toFixed(0)} ms
+                </span>
+              ) : null}
+            </div>
+
+            {activeJob.compare.primary_artifact ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() =>
+                  void handleDownload(activeJob.compare!.primary_artifact!)
+                }
+                disabled={downloadingName === activeJob.compare.primary_artifact}
+                className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500"
+              >
+                <Download className="mr-1.5 size-3" aria-hidden="true" />
+                Download Enhanced Image ({activeJob.compare.primary_artifact})
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2.5 md:grid-cols-2">
+            {activeJob.compare.applied_operations &&
+            activeJob.compare.applied_operations.length > 0 ? (
+              <div className="rounded-md border border-border/70 bg-[#090d16] p-2.5 text-xs">
+                <p className="mb-1.5 font-semibold text-emerald-300">
+                  Applied Operations ({activeJob.compare.applied_operations.length})
+                </p>
+                <ul className="space-y-1.5 text-[11px]">
+                  {activeJob.compare.applied_operations.map((op) => (
+                    <li key={op.operation_id} className="text-slate-300">
+                      <span className="font-medium text-slate-100">{op.label}:</span>{" "}
+                      {op.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {activeJob.compare.skipped_operations &&
+            activeJob.compare.skipped_operations.length > 0 ? (
+              <div className="rounded-md border border-border/70 bg-[#090d16] p-2.5 text-xs">
+                <p className="mb-1.5 font-semibold text-slate-300">
+                  Skipped Operations ({activeJob.compare.skipped_operations.length})
+                </p>
+                <ul className="space-y-1.5 text-[11px]">
+                  {activeJob.compare.skipped_operations.map((op) => (
+                    <li key={op.operation_id} className="text-slate-400">
+                      <span className="font-medium text-slate-200">{op.label}:</span>{" "}
+                      {op.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
