@@ -93,12 +93,28 @@ export interface BackendLimits {
   uvicorn_workers: number;
 }
 
+export interface HostedRestrictions {
+  is_free_tier: boolean;
+  fits_processing_enabled: boolean;
+  fits_inspection_enabled: boolean;
+  photographic_enhancement_enabled: boolean;
+  ai_denoising_enabled: boolean;
+  ephemeral_storage: boolean;
+  cold_start_expected: boolean;
+  cold_start_idle_minutes: number | null;
+  max_active_jobs: number;
+  memory_budget_mb: number;
+  notice: string | null;
+}
+
 export interface CapabilitiesResponse {
   denoise_modes: {
     off: DenoiseModeInfo;
     classical_bilateral: DenoiseModeInfo;
     tiny_unet_n2n: DenoiseModeInfo;
   };
+  deployment_profile?: "full" | "free";
+  hosted_restrictions?: HostedRestrictions;
   supported_formats?: {
     scientific_fits: string[];
     photographic: string[];

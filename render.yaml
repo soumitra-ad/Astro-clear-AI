@@ -1,0 +1,50 @@
+# Render Blueprint — AstroClear AI Backend (Free Tier Only)
+# Enforces 512 MB RAM safe profile: ASTROCLEAR_DEPLOYMENT_PROFILE=free
+# No persistent disk, no paid add-ons, single uvicorn worker (--workers 1).
+services:
+  - type: web
+    name: astroclear-ai-backend
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ASTROCLEAR_ENV
+        value: production
+      - key: ASTROCLEAR_DEPLOYMENT_PROFILE
+        value: free
+      - key: ASTROCLEAR_APP_NAME
+        value: AstroClear AI
+      - key: ASTROCLEAR_HOST
+        value: 0.0.0.0
+      - key: ASTROCLEAR_TEMP_DIR
+        value: /app/tmp_jobs
+      - key: ASTROCLEAR_MAX_UPLOAD_MB
+        value: "5"
+      - key: ASTROCLEAR_MAX_COMBINED_UPLOAD_MB
+        value: "5"
+      - key: ASTROCLEAR_MAX_FILES_PER_JOB
+        value: "2"
+      - key: ASTROCLEAR_MAX_IMAGE_WIDTH
+        value: "1024"
+      - key: ASTROCLEAR_MAX_IMAGE_HEIGHT
+        value: "1024"
+      - key: ASTROCLEAR_MAX_IMAGE_PIXELS
+        value: "1048576"
+      - key: ASTROCLEAR_MAX_PROCESSING_MEMORY_MB
+        value: "256"
+      - key: ASTROCLEAR_MAX_ACTIVE_JOBS_PER_USER
+        value: "1"
+      - key: ASTROCLEAR_MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: ASTROCLEAR_UVICORN_WORKERS
+        value: "1"
+      - key: ASTROCLEAR_JOB_TTL_SECONDS
+        value: "1800"
+      - key: ASTROCLEAR_RATE_LIMIT_PER_MINUTE
+        value: "60"
+      - key: ASTROCLEAR_CORS_ORIGINS
+        sync: false

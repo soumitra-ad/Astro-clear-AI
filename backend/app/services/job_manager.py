@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import logging
 import shutil
@@ -42,16 +43,12 @@ from app.photographic import (
     enhance_photographic_image,
     save_and_validate_photographic_artifact,
 )
-from app.processing import (
-    AstroClearPipeline,
-    CalibrationEngine,
-    PipelineConfig,
-    compute_preservation_metrics,
-    detect_stars,
-    load_fits,
-    save_fits,
-)
+from app.processing.metrics import compute_preservation_metrics
+from app.processing.stars import detect_stars
 from app.quality import analyze_image_quality
+
+# Lazily loaded only for scientific FITS jobs so the free hosted profile skips ccdproc.
+CalibrationEngine: Any = None
 from app.security import (
     ensure_within_base,
     generate_owner_token,
@@ -165,6 +162,7 @@ class JobManager:
         self.denoiser = DenoiserService(
             settings.checkpoint_path,
             expected_sha256=settings.checkpoint_sha256 or None,
+            allow_ml=settings.ai_denoising_enabled,
         )
 
     def _get_semaphore(self) -> asyncio.Semaphore:
@@ -557,6 +555,28 @@ class JobManager:
                 )
 
         denoise_mode: DenoiseMode = params.get("denoise_mode", "off")
+        if self.settings.is_free_profile:
+            if kind == "calibrate" or has_cal_masters:
+                raise JobLimitError(
+                    "Scientific FITS calibration is disabled on the hosted free tier (512 MB RAM limit). "
+                    "Only FITS header validation, metadata/quality inspection, and bounded photographic "
+                    "enhancement (<= 1024x1024) are active here. Run locally with "
+                    "ASTROCLEAR_DEPLOYMENT_PROFILE=full for FITS calibration.",
+                    status_code=422,
+                )
+            if upload_rec.pipeline_kind == "scientific_fits":
+                raise JobLimitError(
+                    "Full scientific FITS processing is disabled on the hosted free tier (512 MB RAM limit). "
+                    "FITS validation, metadata, classification, and quality inspection remain available, "
+                    "or run locally with ASTROCLEAR_DEPLOYMENT_PROFILE=full for scientific processing.",
+                    status_code=422,
+                )
+            if denoise_mode == "tiny_unet_n2n":
+                raise JobLimitError(
+                    "Tiny U-Net PyTorch denoising is disabled on the hosted free tier (512 MB RAM limit).",
+                    status_code=422,
+                )
+
         if upload_rec.pipeline_kind == "photographic":
             if kind == "calibrate" or has_cal_masters:
                 raise JobLimitError(
@@ -717,11 +737,13 @@ class JobManager:
                 logger.warning("job_failed job_id=%s error=%s", job.job_id, exc)
             finally:
                 job.finished_at = time.time()
-                # Always purge transient work_dir; purge entire job_root if cancelled
-                if job.cancelled_event.is_set() or job.status == "cancelled":
+                # Always purge transient work_dir; purge entire job_root if cancelled or failed
+                if job.cancelled_event.is_set() or job.status in ("cancelled", "failed"):
                     shutil.rmtree(self.jobs_dir / job.job_id, ignore_errors=True)
                 elif job.work_dir.exists():
                     shutil.rmtree(job.work_dir, ignore_errors=True)
+                if self.settings.is_free_profile:
+                    gc.collect()
 
     def _execute_job_sync(
         self,
@@ -927,6 +949,14 @@ class JobManager:
             return
 
         # Pipeline A: Scientific linear FITS pipeline (strictly preserved)
+        global CalibrationEngine
+        if CalibrationEngine is None:
+            from app.processing.calibrator import CalibrationEngine as _CalibrationEngine
+
+            CalibrationEngine = _CalibrationEngine
+        from app.processing.fits_io import save_fits
+        from app.processing.pipeline import AstroClearPipeline, PipelineConfig
+
         raw_data = norm_img.data
         raw_hdr = norm_img.fits_header
         bayerpat = str(raw_hdr.get("BAYERPAT", "RGGB")).strip() or "RGGB"
