@@ -175,6 +175,8 @@ def test_quality_recommendations_cover_noise_bg_trails_blur_clipping_and_missing
     assert dec.suggested_process_config["denoise_mode"] == "off"
     assert op_map["sharpness_limitation_notice"].supported is False
     assert op_map["highlight_clipping_notice"].supported is False
+    assert "trail_inspection_removal" in dec.operations_requiring_confirmation
+    assert "noise_reduction" in dec.operations_requiring_confirmation
     assert dec.requires_confirmation is True  # Because trail reconstruction modifies pixels
 
     # Missing quality report or low classification confidence MUST trigger requires_confirmation

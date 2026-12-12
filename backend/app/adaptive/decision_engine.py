@@ -115,6 +115,7 @@ def evaluate_adaptive_decision(
         suggested_process_config=suggested_cfg,
         supported_operations=supported_ops,
         unsupported_operations=unsupported_ops,
+        operations_requiring_confirmation=[op.operation_id for op in ops if op.requires_confirmation],
         warnings=all_warnings,
         limitations=limitations,
         requires_confirmation=requires_conf,

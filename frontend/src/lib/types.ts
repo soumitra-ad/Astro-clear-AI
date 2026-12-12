@@ -160,6 +160,7 @@ export interface AdaptiveDecision {
   suggested_process_config: Record<string, unknown>;
   supported_operations: string[];
   unsupported_operations: string[];
+  operations_requiring_confirmation?: string[];
   warnings: string[];
   limitations: string[];
   requires_confirmation: boolean;

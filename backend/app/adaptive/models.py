@@ -60,6 +60,7 @@ class AdaptiveDecision(BaseModel):
     suggested_process_config: dict[str, Any] = Field(default_factory=dict)
     supported_operations: list[str] = Field(default_factory=list)
     unsupported_operations: list[str] = Field(default_factory=list)
+    operations_requiring_confirmation: list[str] = Field(default_factory=list)
 
     warnings: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)

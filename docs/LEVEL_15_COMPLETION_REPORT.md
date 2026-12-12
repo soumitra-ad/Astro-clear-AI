@@ -64,15 +64,55 @@ Also cleaned a duplicate `/quality/{upload_id}` route block in `backend/app/api/
 
 ---
 
-## 6. Verification Results
+## 6. Observed Decision Examples
 
-- **Backend Full Test Suite (`uv run pytest -v`):** **73 passed, 0 failed, 0 skipped in 48.78s** (including 5 comprehensive tests in `tests/test_level15_adaptive_processing.py` covering all categories, `.fits`/`.fit`/`.fts`/`.jpg`/`.png`/`.tiff`, format precedence, confirmation enforcement, missing metrics, low confidence, ownership security, zero auto-execution, and read-only `M13` validation with `M33` excluded).
+### Example A — Real `M13` Validation FITS (`3008×3008` RGGB, `FITS_TELESCOPE`)
+- `selected_pipeline`: `"scientific_fits"`, `execution_allowed`: `true`
+- `supported_operations`: `["fits_calibration", "background_extraction", "trail_inspection_removal", "classical_bilateral_denoising"]`
+- `unsupported_operations`: `["star_shape_deconvolution", "tiny_unet_ai_denoising"]`
+- `operations_requiring_confirmation`: `[]`
+- `recommended_operation_ids`: `["fits_calibration", "background_extraction", "star_elongation_notice", "noise_reduction"]`
+- `suggested_process_config`: `enable_calibration=true`, `enable_background_correction=true` (`poly2`), `enable_trail_detection=true`, `enable_trail_removal=false`, `denoise_mode="off"`.
+
+### Example B — Format Safety Precedence Override (`FITS_TELESCOPE` on PNG) & Conflict Rejection
+- When a `PNG` photo is manually overridden to `FITS_TELESCOPE`, `actual_pipeline_kind="photographic"` overrides the category: `selected_pipeline="photographic"`, `format_precedence_applied=true`, `requires_confirmation=true`, `enable_calibration=false`, `tiny_unet_allowed=false`. Attempting `POST /api/v1/adaptive/{id}/confirm` with `selected_pipeline="scientific_fits"` returns HTTP `409 Conflict` rather than silently altering the user's pipeline.
+
+---
+
+## 7. Verification Results
+
+- **Backend Full Test Suite (`uv run pytest -v`):** **73 passed, 0 failed, 0 skipped** (includes all 5 tests in `tests/test_level15_adaptive_processing.py` covering all categories, `.fits`/`.fit`/`.fts`/`.jpg`/`.png`/`.tiff`, format precedence, confirmation enforcement, `operations_requiring_confirmation`, missing metrics, low confidence, ownership security, zero auto-execution, and read-only `M13` validation with `M33` excluded).
 - **Frontend Checks:** `npm run lint` (ESLint exit `0`), `npx tsc --noEmit` (exit `0`), and `npm run build` (Next.js 16.5.1 production build exit `0`).
 - **Frozen Scientific Code:** `backend/app/processing/`, `backend/app/ml/`, and `evaluation/` untouched.
 
 ---
 
-## 7. Known Limitations
+## 8. Changed Files
+
+**Created:**
+- `backend/app/adaptive/__init__.py`
+- `backend/app/adaptive/models.py`
+- `backend/app/adaptive/router.py`
+- `backend/app/adaptive/recommendations.py`
+- `backend/app/adaptive/decision_engine.py`
+- `backend/app/adaptive/service.py`
+- `backend/tests/test_level15_adaptive_processing.py`
+- `frontend/src/components/workspace/AdaptiveRoutingPanel.tsx`
+- `docs/LEVEL_15_COMPLETION_REPORT.md`
+
+**Modified:**
+- `backend/app/api/routes/files.py`
+- `backend/app/api/routes/jobs.py`
+- `backend/app/api/schemas.py`
+- `backend/app/services/job_manager.py`
+- `frontend/src/app/workspace/page.tsx`
+- `frontend/src/hooks/useAstroClearSession.ts`
+- `frontend/src/lib/api.ts`
+- `frontend/src/lib/types.ts`
+
+---
+
+## 9. Known Limitations
 
 1. **Direct CLI / Legacy Compatibility:** Direct callers to `POST /api/v1/process` that omit `enforce_adaptive_confirmation=true` retain Level 12–14 compatibility (still strictly enforcing format calibration blocks, Tiny U-Net FITS exclusivity, and unsupported frame rejection), whereas UI/adaptive callers enforce confirmation gates explicitly.
 2. **In-Memory Single-Worker State:** Adaptive confirmation states live on `JobManager._uploads` matching the existing single-worker deployment constraint.
